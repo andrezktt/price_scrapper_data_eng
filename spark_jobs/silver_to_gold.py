@@ -37,6 +37,9 @@ def _build_spark_session():
         .config("spark.hadoop.fs.s3a.secret.key", secret_key)
         .config("spark.hadoop.fs.s3a.path.style.access", "true")
         .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
+        .config("spark.hadoop.fs.s3a.connection.timeout", "15000")
+        .config("spark.hadoop.fs.s3a.connection.establish.timeout", "15000")
+        .config("spark.hadoop.fs.s3a.attempts.maximum", "3")
         .getOrCreate()
     )
 
@@ -426,30 +429,33 @@ def run_silver_to_gold() -> int:
         )
 
         # Persist all 3 curated tables to SeaweedFS Gold Delta Lake
-        dim_products_df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(dim_path)
+        dim_products_df.coalesce(1).write.format("delta").mode("overwrite").option(
+            "overwriteSchema", "true"
+        ).save(dim_path)
         print(f"[OK] Gold Delta written: {dim_path} (rows={dim_products_df.count()})")
 
         if DeltaTable.isDeltaTable(spark, fact_path):
             (
                 DeltaTable.forPath(spark, fact_path)
                 .alias("t")
-                .merge(fact_price_history_df.alias("s"), "t.event_id = s.event_id")
+                .merge(fact_price_history_df.coalesce(1).alias("s"), "t.event_id = s.event_id")
                 .whenMatchedUpdateAll()
                 .whenNotMatchedInsertAll()
                 .execute()
             )
         else:
             (
-                fact_price_history_df.write.format("delta")
+                fact_price_history_df.coalesce(1)
+                .write.format("delta")
                 .mode("overwrite")
                 .partitionBy("dt")
                 .save(fact_path)
             )
         print(f"[OK] Gold Delta written: {fact_path} (rows={fact_price_history_df.count()})")
 
-        promo_opportunities_df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(
-            promo_path
-        )
+        promo_opportunities_df.coalesce(1).write.format("delta").mode("overwrite").option(
+            "overwriteSchema", "true"
+        ).save(promo_path)
         print(f"[OK] Gold Delta written: {promo_path} (rows={promo_opportunities_df.count()})")
 
         # Synchronize idempotently into PostgreSQL serving layer

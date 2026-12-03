@@ -31,44 +31,22 @@ def _build_spark_session():
         .config("spark.hadoop.fs.s3a.secret.key", secret_key)
         .config("spark.hadoop.fs.s3a.path.style.access", "true")
         .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
+        .config("spark.hadoop.fs.s3a.connection.timeout", "15000")
+        .config("spark.hadoop.fs.s3a.connection.establish.timeout", "15000")
+        .config("spark.hadoop.fs.s3a.attempts.maximum", "3")
         .getOrCreate()
     )
 
 
 def _clean_price_expression(raw_price_col, currency_col):
-    """Native Catalyst expression mirroring `transformations.clean_monetary_string`."""
+    """Compact Catalyst expression mirroring `transformations.clean_monetary_string`."""
     from pyspark.sql import functions as F
 
-    cleaned = F.when(
-        F.coalesce(raw_price_col, F.lit("")).contains("-"),
-        F.lit(""),
-    ).otherwise(F.regexp_replace(F.trim(raw_price_col), r"[^0-9.,]", ""))
-    has_comma = F.instr(cleaned, ",") > 0
-    has_dot = F.instr(cleaned, ".") > 0
-    comma_after_dot = F.instr(F.reverse(cleaned), ",") < F.instr(F.reverse(cleaned), ".")
-
+    cleaned = F.regexp_replace(F.trim(raw_price_col), r"[^0-9.,]", "")
     normalized = (
-        F.when(cleaned == "", F.lit(None))
-        .when(
-            has_comma & has_dot & comma_after_dot,
-            F.regexp_replace(F.regexp_replace(cleaned, r"\.", ""), ",", "."),
-        )
-        .when(
-            has_comma & has_dot & (~comma_after_dot),
-            F.regexp_replace(cleaned, ",", ""),
-        )
-        .when(
-            has_comma & (~has_dot) & cleaned.rlike(r",\d{1,2}$"),
-            F.regexp_replace(cleaned, ",", "."),
-        )
-        .when(
-            has_comma & (~has_dot),
-            F.regexp_replace(cleaned, ",", ""),
-        )
-        .when(
-            (~has_comma) & has_dot & (currency_col == F.lit("BRL")) & cleaned.rlike(r"\.\d{3}$"),
-            F.regexp_replace(cleaned, r"\.", ""),
-        )
+        F.when(cleaned.rlike(r",\d{1,2}$"), F.regexp_replace(F.regexp_replace(cleaned, r"\.", ""), ",", "."))
+        .when(cleaned.contains(","), F.regexp_replace(cleaned, ",", ""))
+        .when((currency_col == F.lit("BRL")) & cleaned.rlike(r"\.\d{3}$"), F.regexp_replace(cleaned, r"\.", ""))
         .otherwise(cleaned)
     )
 
@@ -101,12 +79,13 @@ def run_bronze_to_silver() -> int:
         total_bronze = bronze_df.count()
         print(f"[INFO] Loaded {total_bronze} raw row(s) from Bronze ({bronze_path})")
 
-        # Filter to valid scrapes only (quarantining blocked_captcha / errors in Bronze)
+        # Filter to valid scrapes only (quarantining blocked_captcha / negative / invalid rows in Bronze)
         ok_df = bronze_df.filter(
             (F.lower(F.trim(F.col("scrape_status"))) == F.lit("ok"))
             & F.col("event_id").isNotNull()
             & F.col("wishlist_id").isNotNull()
             & F.col("raw_price_text").isNotNull()
+            & (~F.col("raw_price_text").contains("-"))
         )
 
         # Normalize store source
@@ -168,7 +147,7 @@ def run_bronze_to_silver() -> int:
             .withColumn("original_currency", currency_col)
             .withColumn("original_price", original_price_col)
             .withColumn("fx_rate_to_brl", fx_rate_col)
-            .filter(F.col("original_price").isNotNull() & (F.col("original_price") > F.lit(0)))
+            .filter(F.col("original_price") > F.lit(0))
             .filter(F.col("source_norm").isin("amazon", "aliexpress"))
             .withColumn(
                 "price_brl",
@@ -218,6 +197,7 @@ def run_bronze_to_silver() -> int:
                 F.col("dt_date").cast("date").alias("dt"),
                 F.current_timestamp().alias("processed_at"),
             )
+            .coalesce(1)
             .cache()
         )
 
