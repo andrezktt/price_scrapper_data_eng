@@ -1,4 +1,9 @@
-"""Etapa 3 — PySpark Structured Streaming job: Kafka (`ecommerce.prices.raw`) -> SeaweedFS Bronze Delta (`raw`)."""
+"""Etapa 3 — PySpark incremental batch job: Kafka (`ecommerce.prices.raw`) -> SeaweedFS Bronze Delta (`raw`).
+
+Uses Delta Lake's own `(kafka_topic, kafka_partition, kafka_offset)` ledger for idempotent
+incremental ingestion, avoiding Hadoop S3A `FileContext` checkpoint directory-marker issues
+on SeaweedFS S3 while guaranteeing zero duplicate rows across re-runs.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +11,7 @@ import os
 import sys
 
 BRONZE_PARTITION_COLUMNS = ("source", "dt")
+BRONZE_DEDUP_KEYS = ("kafka_topic", "kafka_partition", "kafka_offset")
 
 BRONZE_RAW_JSON_FIELDS = (
     ("event_id", "string"),
@@ -28,11 +34,10 @@ BRONZE_RAW_JSON_FIELDS = (
 
 
 def build_bronze_paths(bronze_bucket: str = "bronze") -> dict[str, str]:
-    """Return canonical S3A paths for Bronze Delta table and streaming checkpoint."""
+    """Return canonical S3A path for the Bronze Delta table."""
     clean_bucket = bronze_bucket.strip("/")
     return {
         "bronze_path": f"s3a://{clean_bucket}/raw",
-        "checkpoint_path": f"s3a://{clean_bucket}/_checkpoints/ecommerce_prices_raw",
     }
 
 
@@ -74,24 +79,23 @@ def run_kafka_to_bronze() -> int:
     bootstrap_servers = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
     topic = os.environ.get("KAFKA_RAW_TOPIC", "ecommerce.prices.raw")
     bronze_bucket = os.environ.get("S3_BUCKET_BRONZE", "bronze")
-    paths = build_bronze_paths(bronze_bucket)
-    bronze_path = paths["bronze_path"]
-    checkpoint_path = paths["checkpoint_path"]
+    bronze_path = build_bronze_paths(bronze_bucket)["bronze_path"]
 
     spark = _build_spark_session()
     try:
-        raw_stream = (
-            spark.readStream.format("kafka")
+        raw_batch = (
+            spark.read.format("kafka")
             .option("kafka.bootstrap.servers", bootstrap_servers)
             .option("subscribe", topic)
             .option("startingOffsets", "earliest")
+            .option("endingOffsets", "latest")
             .option("failOnDataLoss", "false")
             .load()
         )
 
         event_schema = _spark_raw_event_schema()
-        bronze_df = (
-            raw_stream.select(
+        candidate_df = (
+            raw_batch.select(
                 F.col("topic").alias("kafka_topic"),
                 F.col("partition").alias("kafka_partition"),
                 F.col("offset").alias("kafka_offset"),
@@ -131,16 +135,28 @@ def run_kafka_to_bronze() -> int:
             )
         )
 
-        query = (
-            bronze_df.writeStream.format("delta")
-            .outputMode("append")
-            .partitionBy(*BRONZE_PARTITION_COLUMNS)
-            .option("checkpointLocation", checkpoint_path)
-            .option("mergeSchema", "true")
-            .trigger(availableNow=True)
-            .start(bronze_path)
-        )
-        query.awaitTermination()
+        if DeltaTable.isDeltaTable(spark, bronze_path):
+            existing_keys = spark.read.format("delta").load(bronze_path).select(*BRONZE_DEDUP_KEYS)
+            new_records_df = candidate_df.join(existing_keys, on=list(BRONZE_DEDUP_KEYS), how="left_anti")
+        else:
+            new_records_df = candidate_df
+
+        new_records_df = new_records_df.cache()
+        new_count = new_records_df.count()
+
+        if new_count > 0:
+            (
+                new_records_df.write.format("delta")
+                .mode("append")
+                .partitionBy(*BRONZE_PARTITION_COLUMNS)
+                .option("mergeSchema", "true")
+                .save(bronze_path)
+            )
+            print(f"[OK] Ingested {new_count} new event(s) into Bronze Delta table at {bronze_path}")
+        else:
+            print(f"[INFO] No new events to ingest from topic '{topic}' (Bronze already up to date).")
+
+        new_records_df.unpersist()
 
         if DeltaTable.isDeltaTable(spark, bronze_path):
             persisted_df = spark.read.format("delta").load(bronze_path)
@@ -149,8 +165,6 @@ def run_kafka_to_bronze() -> int:
             persisted_df.groupBy("source", "dt", "scrape_status").count().orderBy(
                 "dt", "source", "scrape_status"
             ).show(truncate=False)
-        else:
-            print(f"[INFO] Nenhum evento novo disponível no tópico '{topic}'; tabela Bronze ainda não inicializada.")
 
         print("=== KAFKA TO BRONZE FINISHED ===")
         return 0

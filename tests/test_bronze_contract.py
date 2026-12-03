@@ -7,6 +7,7 @@ import unittest
 
 from collector.models import RawPriceEvent
 from spark_jobs.kafka_to_bronze import (
+    BRONZE_DEDUP_KEYS,
     BRONZE_PARTITION_COLUMNS,
     BRONZE_RAW_JSON_FIELDS,
     build_bronze_paths,
@@ -22,13 +23,12 @@ class TestBronzeContract(unittest.TestCase):
     def test_bronze_partition_columns_follow_gemini_medallion_standard(self) -> None:
         self.assertEqual(BRONZE_PARTITION_COLUMNS, ("source", "dt"))
 
-    def test_bronze_paths_point_to_seaweedfs_s3a_raw_and_checkpoint(self) -> None:
+    def test_bronze_dedup_keys_guarantee_idempotent_kafka_ingestion(self) -> None:
+        self.assertEqual(BRONZE_DEDUP_KEYS, ("kafka_topic", "kafka_partition", "kafka_offset"))
+
+    def test_bronze_paths_point_to_seaweedfs_s3a_raw(self) -> None:
         paths = build_bronze_paths("bronze")
         self.assertEqual(paths["bronze_path"], "s3a://bronze/raw")
-        self.assertEqual(
-            paths["checkpoint_path"],
-            "s3a://bronze/_checkpoints/ecommerce_prices_raw",
-        )
 
 
 if __name__ == "__main__":
