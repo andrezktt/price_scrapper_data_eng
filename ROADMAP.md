@@ -12,7 +12,7 @@ Documentação viva do projeto **Price Scrapper - Data Engineering**, seguindo a
 | **Etapa 2** | `feat/etapa-2-wishlist-streamlit` | Cadastro de produtos (`wishlist` no Postgres + interface inicial Streamlit) | Concluída |
 | **Etapa 3** | `feat/etapa-3-bronze-ingestion` | Pipeline de ingestão Bronze (Coletor Python/Playwright -> Kafka -> SeaweedFS Bronze `raw`) | Concluída |
 | **Etapa 4** | `feat/etapa-4-pyspark-silver-gold` | Transformações PySpark Delta Lake (Silver `cleaned`, Gold `curated` + carga no Postgres) | Concluída |
-| **Etapa 5** | `feat/etapa-5-airflow-telegram` | Orquestração no Airflow + Bot Telegram com idempotência (`alert_history`) | Pendente |
+| **Etapa 5** | `feat/etapa-5-airflow-telegram` | Orquestração no Airflow + Bot Telegram com idempotência (`alert_history`) | Implementada (aguardando validação de container) |
 | **Etapa 6** | `feat/etapa-6-streamlit-dashboard` | Dashboard analítico completo no Streamlit + documentação final | Pendente |
 
 ---
@@ -26,7 +26,7 @@ Documentação viva do projeto **Price Scrapper - Data Engineering**, seguindo a
 | **Apache Kafka** | `apache/kafka:3.8.1` | Modo **KRaft** (sem ZooKeeper), listeners `INTERNAL://kafka:9092` e `EXTERNAL://localhost:29092`; tópico `ecommerce.prices.raw` criado via `kafka-init`. |
 | **Apache Spark** | `apache/spark:3.5.3-python3` | Dockerfile customizado pré-baixando JARs compatíveis com Hadoop `3.3.4`: `delta-spark_2.12:3.2.1`, `delta-storage:3.2.1`, `hadoop-aws:3.3.4`, `aws-java-sdk-bundle:1.12.262`, `spark-sql-kafka-0-10_2.12:3.5.3`, `postgresql:42.7.4`. |
 | **Delta Lake + S3A** | `delta-spark==3.2.1` | `fs.s3a.path.style.access=true`, `S3SingleDriverLogStore` e credenciais via `SimpleAWSCredentialsProvider` + `EnvironmentVariableCredentialsProvider`. |
-| **Apache Airflow** | `apache/airflow:2.10.4-python3.11` | `LocalExecutor` com metadados no Postgres (dispensa Redis/Celery para caber em 8 GB RAM). |
+| **Apache Airflow** | `apache/airflow:2.10.4-python3.11` | `LocalExecutor` com metadados no Postgres + SDK Python `docker==7.1.0` no scheduler (acionando `collector` e `spark-submit` sem duplicar Java/Playwright na imagem). |
 | **Streamlit** | `python:3.11-slim` (`streamlit==1.40.2`) | Executa migrações SQL idempotentes (`infra/postgres/migrations/*.sql`) no startup e expõe gestão da `wishlist` na porta `8501`. |
 | **Coletor (Scraper)** | `mcr.microsoft.com/playwright/python:v1.49.0-jammy` | Serviço on-demand (`profiles: ["jobs"]`) com modos `mock` e `playwright` (atrasos aleatórios, headers realistas, detecção de CAPTCHA sem bypass) publicando em `ecommerce.prices.raw`. |
 
@@ -145,6 +145,27 @@ docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT pro
 docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT product_id, current_price_brl, target_price_brl, avg_price_30d_brl, min_price_historical_brl, discount_vs_avg_30d_pct, is_promo_opportunity FROM gold_promo_opportunities;"
 ```
 
+## Comandos Úteis (Etapa 5)
+
+```bash
+# 1. Reconstruir e subir serviços do Airflow com DAG, alerts e Docker SDK
+docker compose up -d --build airflow-init airflow-webserver airflow-scheduler
+
+# 2. Verificar se a DAG foi carregada sem erros de import
+docker compose exec airflow-scheduler airflow dags list
+docker compose exec airflow-scheduler airflow dags list-import-errors
+
+# 3. Executar a DAG ponta a ponta (usando modo mock ou playwright via conf)
+docker compose exec airflow-scheduler airflow dags unpause price_monitor_medallion_pipeline
+docker compose exec airflow-scheduler airflow dags trigger price_monitor_medallion_pipeline --conf '{"scraper_mode": "mock"}'
+
+# 4. Testar o serviço de alertas diretamente (e reexecutar para confirmar idempotência 24h)
+docker compose exec airflow-scheduler python -m alerts.main
+
+# 5. Conferir registros gravados em alert_history no PostgreSQL
+docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT id, product_id, alerted_price, target_price, avg_price_30d, trigger_reason, status, sent_at FROM alert_history ORDER BY sent_at DESC;"
+```
+
 ---
 
 ## Checkpoints
@@ -164,3 +185,7 @@ docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT pro
   - **Implementado:** migração SQL idempotente `infra/postgres/migrations/002_create_gold_tables.sql` (`dim_products`, `fact_price_history`, `gold_promo_opportunities`), regras puras e contratos em `spark_jobs/transformations.py`, job PySpark `spark_jobs/bronze_to_silver.py` (schema enforcement, limpeza monetária, conversão USD -> BRL, normalização de ASIN/Item ID e `MERGE INTO` em `s3a://silver/cleaned/prices`), job PySpark `spark_jobs/silver_to_gold.py` (Delta Lake em `s3a://gold/curated/...` + UPSERT transacional idempotente no PostgreSQL) e 9 novos testes unitários (total 38/38 passando).
   - **Validado em runtime:** execução de `bronze_to_silver.py` e `silver_to_gold.py`, reexecução idempotente sem duplicação em Delta Lake e PostgreSQL, e verificação das 3 tabelas Gold (`dim_products`, `fact_price_history`, `gold_promo_opportunities`) no banco `price_monitor`.
   - **Notas técnicas:** (1) simplificada `_clean_price_expression` em `bronze_to_silver.py` para evitar estouro de 64 KB no codegen Janino do Spark, adicionando `.coalesce(1)` e timeouts explícitos no S3A; (2) ajustado SeaweedFS para `-volume.max=0 -master.volumeSizeLimitMB=256`, eliminando o esgotamento de volumes entre collections multi-bucket (`bronze`, `silver`, `gold`).
+- **Etapa 5 (`feat/etapa-5-airflow-telegram`) — Implementada (aguardando validação de container):**
+  - **Implementado:** migração SQL idempotente `infra/postgres/migrations/003_create_alert_history.sql`, pacote `alerts/` (`rules.py`, `telegram_client.py`, `service.py`, `main.py`) com regra `preco_atual <= preco_alvo` OU `preco_atual <= media_30d * 0.85` e idempotência de 24h por produto/faixa de preço (suportando `dry_run` automático sem credenciais), DAG `airflow/dags/price_monitor_pipeline.py` (`price_monitor_medallion_pipeline`), atualização do `infra/airflow/Dockerfile` (`docker==7.1.0`) e `docker-compose.yml`, além de 13 novos testes unitários (`tests/test_alerts.py`, `tests/test_airflow_dag.py`).
+  - **Validado localmente:** `py_compile`, 51/51 testes unitários passando (`unittest`) e `docker compose --profile jobs config --quiet`.
+  - **Pendente de validação em runtime:** rebuild do Airflow, detecção da DAG sem erros de import, execução end-to-end da DAG e confirmação de idempotência de 24h em `alert_history`.
