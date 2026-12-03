@@ -9,7 +9,7 @@ Documentação viva do projeto **Price Scrapper - Data Engineering**, seguindo a
 | Etapa | Branch | Escopo | Status |
 | :--- | :--- | :--- | :--- |
 | **Etapa 1** | `feat/etapa-1-infra-docker` | Infraestrutura base (Docker Compose: Postgres, SeaweedFS S3, Kafka KRaft, Spark + Delta, Airflow) | Concluída |
-| **Etapa 2** | `feat/etapa-2-wishlist-streamlit` | Cadastro de produtos (`wishlist` no Postgres + interface inicial Streamlit) | Pendente |
+| **Etapa 2** | `feat/etapa-2-wishlist-streamlit` | Cadastro de produtos (`wishlist` no Postgres + interface inicial Streamlit) | Implementada (aguardando validação de container) |
 | **Etapa 3** | `feat/etapa-3-bronze-ingestion` | Pipeline de ingestão Bronze (Coletor Python/Playwright -> Kafka -> SeaweedFS Bronze `raw`) | Pendente |
 | **Etapa 4** | `feat/etapa-4-pyspark-silver-gold` | Transformações PySpark Delta Lake (Silver `cleaned`, Gold `curated` + carga no Postgres) | Pendente |
 | **Etapa 5** | `feat/etapa-5-airflow-telegram` | Orquestração no Airflow + Bot Telegram com idempotência (`alert_history`) | Pendente |
@@ -27,6 +27,7 @@ Documentação viva do projeto **Price Scrapper - Data Engineering**, seguindo a
 | **Apache Spark** | `apache/spark:3.5.3-python3` | Dockerfile customizado pré-baixando JARs compatíveis com Hadoop `3.3.4`: `delta-spark_2.12:3.2.1`, `delta-storage:3.2.1`, `hadoop-aws:3.3.4`, `aws-java-sdk-bundle:1.12.262`, `spark-sql-kafka-0-10_2.12:3.5.3`, `postgresql:42.7.4`. |
 | **Delta Lake + S3A** | `delta-spark==3.2.1` | `fs.s3a.path.style.access=true`, `S3SingleDriverLogStore` e credenciais via `SimpleAWSCredentialsProvider` + `EnvironmentVariableCredentialsProvider`. |
 | **Apache Airflow** | `apache/airflow:2.10.4-python3.11` | `LocalExecutor` com metadados no Postgres (dispensa Redis/Celery para caber em 8 GB RAM). |
+| **Streamlit** | `python:3.11-slim` (`streamlit==1.40.2`) | Executa migrações SQL idempotentes (`infra/postgres/migrations/*.sql`) no startup e expõe gestão da `wishlist` na porta `8501`. |
 
 ---
 
@@ -84,6 +85,23 @@ docker compose down
 # docker compose down -v
 ```
 
+## Comandos Úteis (Etapa 2)
+
+```bash
+# Subir/reconstruir apenas o serviço Streamlit conectado ao Postgres existente
+docker compose up -d --build streamlit
+
+# Verificar saúde do Streamlit
+curl -fsS http://localhost:8501/_stcore/health
+
+# Conferir tabela wishlist e registros no PostgreSQL
+docker compose exec postgres psql -U price_admin -d price_monitor -c "\d wishlist"
+docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT id, product_name, source, external_product_id, target_price, currency, active FROM wishlist;"
+
+# Rodar testes unitários
+python3 -m unittest discover -s tests -v
+```
+
 ---
 
 ## Checkpoints
@@ -92,3 +110,7 @@ docker compose down
   - **Implementado:** `.gitignore`, `.antigravityignore`, `.env.example`, `docker-compose.yml`, `infra/postgres/init.sql`, `infra/seaweedfs/s3.json`, `infra/seaweedfs/init_buckets.py`, `infra/spark/Dockerfile`, `infra/spark/conf/spark-defaults.conf`, `infra/airflow/Dockerfile` e `scripts/smoke_test_etapa1.py`.
   - **Validado em runtime:** todos os 10 containers da stack subiram saudáveis (`postgres`, `seaweedfs`, `kafka`, `spark-master`, `spark-worker`, `airflow-webserver`, `airflow-scheduler` + init containers `seaweedfs-init`, `kafka-init` e `airflow-init` com exit 0); databases `airflow` e `price_monitor` verificados; tópico `ecommerce.prices.raw` (3 partições) criado; `smoke_test_etapa1.py` passou validando escrita/leitura Delta Lake ACID (`versions=[1, 0]`, `rows=3`) em `s3a://bronze/_smoke_test/etapa1_delta` e driver JDBC PostgreSQL no Spark; Airflow `/health` retornou `metadatabase=healthy` e `scheduler=healthy`.
   - **Nota técnica:** corrigido `entrypoint: /bin/bash` no serviço `airflow-init` para evitar conflito com o `/entrypoint` da imagem oficial do Airflow (`exit 2`).
+- **Etapa 2 (`feat/etapa-2-wishlist-streamlit`) — Implementada (aguardando validação de container):**
+  - **Implementado:** migração SQL idempotente `infra/postgres/migrations/001_create_wishlist.sql`, camada de acesso/validação (`app/db.py`, `app/validators.py`, `app/wishlist_repository.py`), interface Streamlit (`app/streamlit_app.py`), container (`app/Dockerfile`, `app/requirements.txt`, serviço `streamlit` no `docker-compose.yml`) e 16 testes unitários (`tests/test_wishlist_validators.py`, `tests/test_wishlist_repository.py`).
+  - **Validado localmente:** `py_compile`, 16/16 testes unitários passando (`unittest`) e `docker compose config --quiet` (11 serviços).
+  - **Pendente de validação em runtime:** `docker compose up -d --build streamlit`, cadastro/edição via interface web e verificação na tabela `wishlist` do Postgres.

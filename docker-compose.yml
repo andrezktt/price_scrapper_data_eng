@@ -311,6 +311,37 @@ services:
     mem_limit: 1g
     restart: unless-stopped
 
+  # ============================================================================
+  # Streamlit — Wishlist Management & Analytics Dashboard (Etapa 2+)
+  # ============================================================================
+  streamlit:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    image: price-scrapper-streamlit:3.11
+    container_name: ps-streamlit
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-price_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_postgres_dev}
+      APP_DB_NAME: ${APP_DB_NAME:-price_monitor}
+    ports:
+      - "${STREAMLIT_PORT:-8501}:8501"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    mem_limit: 512m
+    restart: unless-stopped
+    networks:
+      - price_scrapper_net
+
 networks:
   price_scrapper_net:
     name: price_scrapper_net
