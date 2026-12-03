@@ -77,8 +77,9 @@ services:
       -ip=seaweedfs
       -ip.bind=0.0.0.0
       -master.port=9333
+      -master.volumeSizeLimitMB=256
       -volume.port=8080
-      -volume.max=10
+      -volume.max=0
       -filer
       -filer.port=8888
       -s3
