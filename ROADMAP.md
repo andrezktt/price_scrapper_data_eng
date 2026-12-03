@@ -10,7 +10,7 @@ Documentação viva do projeto **Price Scrapper - Data Engineering**, seguindo a
 | :--- | :--- | :--- | :--- |
 | **Etapa 1** | `feat/etapa-1-infra-docker` | Infraestrutura base (Docker Compose: Postgres, SeaweedFS S3, Kafka KRaft, Spark + Delta, Airflow) | Concluída |
 | **Etapa 2** | `feat/etapa-2-wishlist-streamlit` | Cadastro de produtos (`wishlist` no Postgres + interface inicial Streamlit) | Concluída |
-| **Etapa 3** | `feat/etapa-3-bronze-ingestion` | Pipeline de ingestão Bronze (Coletor Python/Playwright -> Kafka -> SeaweedFS Bronze `raw`) | Pendente |
+| **Etapa 3** | `feat/etapa-3-bronze-ingestion` | Pipeline de ingestão Bronze (Coletor Python/Playwright -> Kafka -> SeaweedFS Bronze `raw`) | Concluída |
 | **Etapa 4** | `feat/etapa-4-pyspark-silver-gold` | Transformações PySpark Delta Lake (Silver `cleaned`, Gold `curated` + carga no Postgres) | Pendente |
 | **Etapa 5** | `feat/etapa-5-airflow-telegram` | Orquestração no Airflow + Bot Telegram com idempotência (`alert_history`) | Pendente |
 | **Etapa 6** | `feat/etapa-6-streamlit-dashboard` | Dashboard analítico completo no Streamlit + documentação final | Pendente |
@@ -28,6 +28,7 @@ Documentação viva do projeto **Price Scrapper - Data Engineering**, seguindo a
 | **Delta Lake + S3A** | `delta-spark==3.2.1` | `fs.s3a.path.style.access=true`, `S3SingleDriverLogStore` e credenciais via `SimpleAWSCredentialsProvider` + `EnvironmentVariableCredentialsProvider`. |
 | **Apache Airflow** | `apache/airflow:2.10.4-python3.11` | `LocalExecutor` com metadados no Postgres (dispensa Redis/Celery para caber em 8 GB RAM). |
 | **Streamlit** | `python:3.11-slim` (`streamlit==1.40.2`) | Executa migrações SQL idempotentes (`infra/postgres/migrations/*.sql`) no startup e expõe gestão da `wishlist` na porta `8501`. |
+| **Coletor (Scraper)** | `mcr.microsoft.com/playwright/python:v1.49.0-jammy` | Serviço on-demand (`profiles: ["jobs"]`) com modos `mock` e `playwright` (atrasos aleatórios, headers realistas, detecção de CAPTCHA sem bypass) publicando em `ecommerce.prices.raw`. |
 
 ---
 
@@ -102,6 +103,26 @@ docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT id,
 python3 -m unittest discover -s tests -v
 ```
 
+## Comandos Úteis (Etapa 3)
+
+```bash
+# 1. Atualizar mounts de /opt/spark/jobs nos containers Spark e buildar coletor
+docker compose up -d spark-master spark-worker
+docker compose --profile jobs build collector
+
+# 2. Executar coletor em modo mock (ou sobrescrevendo SCRAPER_MODE=playwright)
+docker compose --profile jobs run --rm collector
+# docker compose --profile jobs run --rm -e SCRAPER_MODE=playwright collector
+
+# 3. Ingerir mensagens do Kafka para a camada Bronze Delta no SeaweedFS
+docker compose exec spark-master /opt/spark/bin/spark-submit \
+  --master spark://spark-master:7077 \
+  /opt/spark/jobs/kafka_to_bronze.py
+
+# 4. Inspecionar partições source=<loja>/dt=YYYY-MM-DD/ no Filer do SeaweedFS
+curl -fsS "http://localhost:8888/buckets/bronze/raw/?pretty=y"
+```
+
 ---
 
 ## Checkpoints
@@ -113,3 +134,7 @@ python3 -m unittest discover -s tests -v
 - **Etapa 2 (`feat/etapa-2-wishlist-streamlit`) — Concluída (2026-12-03):**
   - **Implementado:** migração SQL idempotente `infra/postgres/migrations/001_create_wishlist.sql`, camada de acesso/validação (`app/db.py`, `app/validators.py`, `app/wishlist_repository.py`), interface Streamlit (`app/streamlit_app.py`), container (`app/Dockerfile`, `app/requirements.txt`, serviço `streamlit` no `docker-compose.yml`) e 16 testes unitários (`tests/test_wishlist_validators.py`, `tests/test_wishlist_repository.py`).
   - **Validado em runtime:** 16/16 testes unitários passando (`unittest`), container `ps-streamlit` saudável na porta `8501`, migração automática da tabela `wishlist` no banco `price_monitor` e fluxo completo de cadastro/edição/toggle/exclusão refletido corretamente no PostgreSQL.
+- **Etapa 3 (`feat/etapa-3-bronze-ingestion`) — Concluída (2026-12-03):**
+  - **Implementado:** coletor Python (`collector/models.py`, `collector/parsers.py`, `collector/scrapers.py`, `collector/producer.py`, `collector/main.py`, `collector/Dockerfile`, `collector/requirements.txt`), serviço on-demand `collector` (`profiles: ["jobs"]`), job PySpark incremental `spark_jobs/kafka_to_bronze.py` e 13 novos testes unitários/contrato (total 29/29 passando).
+  - **Validado em runtime:** coletor testado em modo `mock` (`total=2, ok=2`) e `playwright` real (Amazon coletado ao vivo `R$269,87`, AliExpress `blocked_captcha` tratado sem queda + delay anti-bot `4.25s`); 4 eventos confirmados no tópico `ecommerce.prices.raw`; 1ª execução do `kafka_to_bronze.py` ingeriu 4 eventos em `s3a://bronze/raw` particionados em `source=amazon/dt=2026-12-03/` e `source=aliexpress/dt=2026-12-03/`; 2ª execução confirmou idempotência (`No new events`, mantendo `total_rows=4`).
+  - **Nota técnica:** adotada leitura batch incremental do Kafka + `left_anti` join por `(kafka_topic, kafka_partition, kafka_offset)` contra o próprio Delta Lake `s3a://bronze/raw`, evitando `ParentNotDirectoryException` do `FileContextBasedCheckpointFileManager` do Spark Streaming com diretórios S3A no SeaweedFS 3.79.

@@ -203,6 +203,7 @@ services:
       - "7077:7077"
     volumes:
       - ./scripts:/opt/spark/scripts:ro
+      - ./spark_jobs:/opt/spark/jobs:ro
     depends_on:
       seaweedfs-init:
         condition: service_completed_successfully
@@ -237,6 +238,8 @@ services:
       SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
     ports:
       - "${SPARK_WORKER_WEBUI_PORT:-8081}:8081"
+    volumes:
+      - ./spark_jobs:/opt/spark/jobs:ro
     depends_on:
       spark-master:
         condition: service_healthy
@@ -339,6 +342,38 @@ services:
       start_period: 15s
     mem_limit: 512m
     restart: unless-stopped
+    networks:
+      - price_scrapper_net
+
+  # ============================================================================
+  # Price Collector — On-Demand Job (Wishlist -> Kafka ecommerce.prices.raw)
+  # Run via: docker compose run --rm collector
+  # ============================================================================
+  collector:
+    build:
+      context: .
+      dockerfile: collector/Dockerfile
+    image: price-scrapper-collector:3.11
+    profiles: ["jobs"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-price_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_postgres_dev}
+      APP_DB_NAME: ${APP_DB_NAME:-price_monitor}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_RAW_TOPIC: ${KAFKA_RAW_TOPIC:-ecommerce.prices.raw}
+      SCRAPER_MODE: ${SCRAPER_MODE:-mock}
+      SCRAPER_MIN_DELAY_SEC: ${SCRAPER_MIN_DELAY_SEC:-3}
+      SCRAPER_MAX_DELAY_SEC: ${SCRAPER_MAX_DELAY_SEC:-8}
+      SCRAPER_TIMEOUT_MS: ${SCRAPER_TIMEOUT_MS:-30000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    mem_limit: 1g
+    restart: "no"
     networks:
       - price_scrapper_net
 
