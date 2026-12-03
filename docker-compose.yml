@@ -257,15 +257,16 @@ services:
   airflow-init:
     <<: *airflow-common
     container_name: ps-airflow-init
+    entrypoint: /bin/bash
     environment:
       <<: *airflow-common-env
       AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:-admin}
       AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-change_me_airflow_dev}
       AIRFLOW_ADMIN_EMAIL: ${AIRFLOW_ADMIN_EMAIL:-admin@example.com}
     command:
-      - /bin/bash
       - -c
       - |
+        set -e
         airflow db migrate
         airflow users create \
           --username "$${AIRFLOW_ADMIN_USER}" \
