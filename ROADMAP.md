@@ -11,7 +11,7 @@ Documentação viva do projeto **Price Scrapper - Data Engineering**, seguindo a
 | **Etapa 1** | `feat/etapa-1-infra-docker` | Infraestrutura base (Docker Compose: Postgres, SeaweedFS S3, Kafka KRaft, Spark + Delta, Airflow) | Concluída |
 | **Etapa 2** | `feat/etapa-2-wishlist-streamlit` | Cadastro de produtos (`wishlist` no Postgres + interface inicial Streamlit) | Concluída |
 | **Etapa 3** | `feat/etapa-3-bronze-ingestion` | Pipeline de ingestão Bronze (Coletor Python/Playwright -> Kafka -> SeaweedFS Bronze `raw`) | Concluída |
-| **Etapa 4** | `feat/etapa-4-pyspark-silver-gold` | Transformações PySpark Delta Lake (Silver `cleaned`, Gold `curated` + carga no Postgres) | Pendente |
+| **Etapa 4** | `feat/etapa-4-pyspark-silver-gold` | Transformações PySpark Delta Lake (Silver `cleaned`, Gold `curated` + carga no Postgres) | Implementada (aguardando validação de container) |
 | **Etapa 5** | `feat/etapa-5-airflow-telegram` | Orquestração no Airflow + Bot Telegram com idempotência (`alert_history`) | Pendente |
 | **Etapa 6** | `feat/etapa-6-streamlit-dashboard` | Dashboard analítico completo no Streamlit + documentação final | Pendente |
 
@@ -123,6 +123,28 @@ docker compose exec spark-master /opt/spark/bin/spark-submit \
 curl -fsS "http://localhost:8888/buckets/bronze/raw/?pretty=y"
 ```
 
+## Comandos Úteis (Etapa 4)
+
+```bash
+# 1. Atualizar mounts/envs do spark-master (migrations + USD_TO_BRL_FALLBACK_RATE)
+docker compose up -d spark-master spark-worker
+
+# 2. Rodar transformação Bronze -> Silver Delta (SeaweedFS)
+docker compose exec spark-master /opt/spark/bin/spark-submit \
+  --master spark://spark-master:7077 \
+  /opt/spark/jobs/bronze_to_silver.py
+
+# 3. Rodar transformação Silver -> Gold Delta + carga idempotente no PostgreSQL
+docker compose exec spark-master /opt/spark/bin/spark-submit \
+  --master spark://spark-master:7077 \
+  /opt/spark/jobs/silver_to_gold.py
+
+# 4. Validar tabelas Gold no PostgreSQL
+docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT product_id, product_name, target_price_brl, active FROM dim_products;"
+docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT product_id, price_brl, original_currency, scraper_mode, collected_at FROM fact_price_history ORDER BY collected_at;"
+docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT product_id, current_price_brl, target_price_brl, avg_price_30d_brl, min_price_historical_brl, discount_vs_avg_30d_pct, is_promo_opportunity FROM gold_promo_opportunities;"
+```
+
 ---
 
 ## Checkpoints
@@ -138,3 +160,7 @@ curl -fsS "http://localhost:8888/buckets/bronze/raw/?pretty=y"
   - **Implementado:** coletor Python (`collector/models.py`, `collector/parsers.py`, `collector/scrapers.py`, `collector/producer.py`, `collector/main.py`, `collector/Dockerfile`, `collector/requirements.txt`), serviço on-demand `collector` (`profiles: ["jobs"]`), job PySpark incremental `spark_jobs/kafka_to_bronze.py` e 13 novos testes unitários/contrato (total 29/29 passando).
   - **Validado em runtime:** coletor testado em modo `mock` (`total=2, ok=2`) e `playwright` real (Amazon coletado ao vivo `R$269,87`, AliExpress `blocked_captcha` tratado sem queda + delay anti-bot `4.25s`); 4 eventos confirmados no tópico `ecommerce.prices.raw`; 1ª execução do `kafka_to_bronze.py` ingeriu 4 eventos em `s3a://bronze/raw` particionados em `source=amazon/dt=2026-12-03/` e `source=aliexpress/dt=2026-12-03/`; 2ª execução confirmou idempotência (`No new events`, mantendo `total_rows=4`).
   - **Nota técnica:** adotada leitura batch incremental do Kafka + `left_anti` join por `(kafka_topic, kafka_partition, kafka_offset)` contra o próprio Delta Lake `s3a://bronze/raw`, evitando `ParentNotDirectoryException` do `FileContextBasedCheckpointFileManager` do Spark Streaming com diretórios S3A no SeaweedFS 3.79.
+- **Etapa 4 (`feat/etapa-4-pyspark-silver-gold`) — Implementada (aguardando validação de container):**
+  - **Implementado:** migração SQL idempotente `infra/postgres/migrations/002_create_gold_tables.sql` (`dim_products`, `fact_price_history`, `gold_promo_opportunities`), regras puras e contratos em `spark_jobs/transformations.py`, job PySpark `spark_jobs/bronze_to_silver.py` (schema enforcement, limpeza monetária, conversão USD -> BRL, normalização de ASIN/Item ID e `MERGE INTO` em `s3a://silver/cleaned/prices`), job PySpark `spark_jobs/silver_to_gold.py` (Delta Lake em `s3a://gold/curated/...` + UPSERT transacional idempotente no PostgreSQL) e 9 novos testes unitários (total 38/38 passando).
+  - **Validado localmente:** `py_compile`, 38/38 testes unitários passando (`unittest`) e `docker compose --profile jobs config --quiet`.
+  - **Pendente de validação em runtime:** execução de `bronze_to_silver.py`, `silver_to_gold.py`, reexecução idempotente e consultas SQL nas 3 tabelas Gold no PostgreSQL.
