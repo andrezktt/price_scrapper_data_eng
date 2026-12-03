@@ -1,0 +1,94 @@
+# ROADMAP — Price Scrapper Data Engineering
+
+Documentação viva do projeto **Price Scrapper - Data Engineering**, seguindo as diretrizes de [GEMINI.md](GEMINI.md).
+
+---
+
+## Status Geral das Etapas
+
+| Etapa | Branch | Escopo | Status |
+| :--- | :--- | :--- | :--- |
+| **Etapa 1** | `feat/etapa-1-infra-docker` | Infraestrutura base (Docker Compose: Postgres, SeaweedFS S3, Kafka KRaft, Spark + Delta, Airflow) | Concluída |
+| **Etapa 2** | `feat/etapa-2-wishlist-streamlit` | Cadastro de produtos (`wishlist` no Postgres + interface inicial Streamlit) | Pendente |
+| **Etapa 3** | `feat/etapa-3-bronze-ingestion` | Pipeline de ingestão Bronze (Coletor Python/Playwright -> Kafka -> SeaweedFS Bronze `raw`) | Pendente |
+| **Etapa 4** | `feat/etapa-4-pyspark-silver-gold` | Transformações PySpark Delta Lake (Silver `cleaned`, Gold `curated` + carga no Postgres) | Pendente |
+| **Etapa 5** | `feat/etapa-5-airflow-telegram` | Orquestração no Airflow + Bot Telegram com idempotência (`alert_history`) | Pendente |
+| **Etapa 6** | `feat/etapa-6-streamlit-dashboard` | Dashboard analítico completo no Streamlit + documentação final | Pendente |
+
+---
+
+## Matriz de Versões e Decisões Técnicas
+
+| Componente | Imagem / Versão | Decisão Técnica |
+| :--- | :--- | :--- |
+| **PostgreSQL** | `postgres:16-alpine` | Container único com 2 databases (`airflow` e `price_monitor`) criados via `infra/postgres/init.sql`. |
+| **SeaweedFS (S3)** | `chrislusf/seaweedfs:3.79` | Executado em modo `weed server -filer -s3` com `s3.json`; buckets `bronze`, `silver`, `gold` criados de forma idempotente via `seaweedfs-init`. |
+| **Apache Kafka** | `apache/kafka:3.8.1` | Modo **KRaft** (sem ZooKeeper), listeners `INTERNAL://kafka:9092` e `EXTERNAL://localhost:29092`; tópico `ecommerce.prices.raw` criado via `kafka-init`. |
+| **Apache Spark** | `apache/spark:3.5.3-python3` | Dockerfile customizado pré-baixando JARs compatíveis com Hadoop `3.3.4`: `delta-spark_2.12:3.2.1`, `delta-storage:3.2.1`, `hadoop-aws:3.3.4`, `aws-java-sdk-bundle:1.12.262`, `spark-sql-kafka-0-10_2.12:3.5.3`, `postgresql:42.7.4`. |
+| **Delta Lake + S3A** | `delta-spark==3.2.1` | `fs.s3a.path.style.access=true`, `S3SingleDriverLogStore` e credenciais via `SimpleAWSCredentialsProvider` + `EnvironmentVariableCredentialsProvider`. |
+| **Apache Airflow** | `apache/airflow:2.10.4-python3.11` | `LocalExecutor` com metadados no Postgres (dispensa Redis/Celery para caber em 8 GB RAM). |
+
+---
+
+## Detalhamento das Etapas
+
+### Etapa 1 — Infraestrutura Base (Docker Compose)
+- **Objetivo:** Subir rede compartilhada `price_scrapper_net` com todos os serviços core saudáveis e validar leitura/escrita Delta Lake no SeaweedFS S3.
+- **Critérios de aceite:**
+  - `docker compose up -d` com containers `healthy`.
+  - Databases `airflow` e `price_monitor` disponíveis no PostgreSQL.
+  - Buckets `bronze`, `silver` e `gold` criados no SeaweedFS S3.
+  - Tópico `ecommerce.prices.raw` criado no Kafka.
+  - Smoke test PySpark (`scripts/smoke_test_etapa1.py`) gravando e lendo tabela Delta em `s3a://bronze/_smoke_test`.
+
+### Etapa 2 — Cadastro de Produtos (`wishlist` no Postgres + Streamlit Inicial)
+- **Objetivo:** Criar tabela `wishlist` no PostgreSQL e interface Streamlit para cadastro, edição de preço-alvo e ativação/desativação de URLs da Amazon e AliExpress.
+
+### Etapa 3 — Pipeline de Ingestão Bronze
+- **Objetivo:** Coletor Python 3.11+ (Playwright com intervalos aleatórios e headers realistas + modo mock para testes) lendo exclusivamente URLs ativas da `wishlist`, publicando no Kafka (`ecommerce.prices.raw`) e persistindo na Bronze (`s3a://bronze/raw/source=<loja>/dt=YYYY-MM-DD/`).
+
+### Etapa 4 — Transformações PySpark (Silver e Gold + Carga no Postgres)
+- **Objetivo:**
+  - **Silver (`cleaned`):** schema enforcement, deduplicação, limpeza monetária (`"R$ 1.299,90"` -> `1299.90`), conversão USD -> BRL e normalização de identificadores (ASIN).
+  - **Gold (`curated`):** Delta Lake + sync PostgreSQL para `dim_products`, `fact_price_history` e `gold_promo_opportunities` (média móvel 30d, menor preço histórico e percentual de desconto).
+
+### Etapa 5 — Orquestração no Airflow + Bot Telegram (`alert_history`)
+- **Objetivo:** DAGs do Airflow orquestrando o pipeline completo e serviço de alertas Telegram respeitando a regra de idempotência (`preco_atual <= preco_alvo` OU `preco_atual <= media_30d * 0.85`, sem envio duplicado para o mesmo produto e faixa de preço nas últimas 24 horas).
+
+### Etapa 6 — Dashboard Analítico Completo no Streamlit
+- **Objetivo:** Painel multipágina com KPIs, séries temporais vs. preço-alvo e média de 30 dias, oportunidades (`gold_promo_opportunities`), gestão da `wishlist`, log de `alert_history` e documentação final.
+
+---
+
+## Comandos Úteis (Etapa 1)
+
+```bash
+# 1. Preparar variáveis de ambiente locais (não versionado)
+cp .env.example .env
+
+# 2. Validar sintaxe do Compose, construir imagens e subir serviços
+docker compose config
+docker compose build
+docker compose up -d
+
+# 3. Verificar status dos containers
+docker compose ps
+
+# 4. Executar smoke test (Delta Lake + SeaweedFS S3 + Postgres + Kafka)
+docker compose exec spark-master /opt/spark/bin/spark-submit \
+  --master spark://spark-master:7077 \
+  /opt/spark/scripts/smoke_test_etapa1.py
+
+# 5. Derrubar ambiente (preservando volumes) ou limpando volumes
+docker compose down
+# docker compose down -v
+```
+
+---
+
+## Checkpoints
+
+- **Etapa 1 (`feat/etapa-1-infra-docker`) — Concluída (2026-12-03):**
+  - **Implementado:** `.gitignore`, `.antigravityignore`, `.env.example`, `docker-compose.yml`, `infra/postgres/init.sql`, `infra/seaweedfs/s3.json`, `infra/seaweedfs/init_buckets.py`, `infra/spark/Dockerfile`, `infra/spark/conf/spark-defaults.conf`, `infra/airflow/Dockerfile` e `scripts/smoke_test_etapa1.py`.
+  - **Validado em runtime:** todos os 10 containers da stack subiram saudáveis (`postgres`, `seaweedfs`, `kafka`, `spark-master`, `spark-worker`, `airflow-webserver`, `airflow-scheduler` + init containers `seaweedfs-init`, `kafka-init` e `airflow-init` com exit 0); databases `airflow` e `price_monitor` verificados; tópico `ecommerce.prices.raw` (3 partições) criado; `smoke_test_etapa1.py` passou validando escrita/leitura Delta Lake ACID (`versions=[1, 0]`, `rows=3`) em `s3a://bronze/_smoke_test/etapa1_delta` e driver JDBC PostgreSQL no Spark; Airflow `/health` retornou `metadatabase=healthy` e `scheduler=healthy`.
+  - **Nota técnica:** corrigido `entrypoint: /bin/bash` no serviço `airflow-init` para evitar conflito com o `/entrypoint` da imagem oficial do Airflow (`exit 2`).
