@@ -1,4 +1,6 @@
 FROM apache/airflow:2.10.4-python3.11
 
-# Keep Etapa 1 image lean; additional providers (Spark/Telegram) will be layered as needed.
 USER airflow
+
+# Lightweight Docker SDK for orchestrating collector and Spark jobs without bloating Airflow image
+RUN pip install --no-cache-dir docker==7.1.0
