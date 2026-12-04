@@ -1,4 +1,4 @@
-"""Etapa 6 — Multipage Analytical Dashboard & Wishlist Manager (Streamlit + PostgreSQL)."""
+"""Etapa 6 — Minimalist Multipage Analytical Dashboard & Wishlist Manager."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import streamlit as st
 
 from app.analytics_repository import AnalyticsRepository
 from app.db import run_migrations
+from app.theme import apply_minimal_theme
 from app.views.alerts_log import render_alerts_log
 from app.views.overview import render_overview
 from app.views.price_history import render_price_history
@@ -20,19 +21,21 @@ def _bootstrap_database() -> list[str]:
 
 
 PAGES = (
-    "📊 Visão Geral & Oportunidades",
-    "📈 Histórico de Preços",
-    "🛒 Gestão da Wishlist",
-    "🔔 Histórico de Alertas",
+    "Visão Geral",
+    "Histórico de Preços",
+    "Wishlist",
+    "Alertas",
 )
 
 
 def main() -> None:
     st.set_page_config(
-        page_title="Price Scrapper — Analytics & Wishlist",
-        page_icon="📊",
+        page_title="Price Scrapper",
+        page_icon="◈",
         layout="wide",
+        initial_sidebar_state="expanded",
     )
+    apply_minimal_theme()
 
     try:
         _bootstrap_database()
@@ -41,8 +44,11 @@ def main() -> None:
         st.stop()
 
     with st.sidebar:
-        st.title("🛒 Price Scrapper")
-        st.caption("Data Engineering • Medallion Lakehouse")
+        st.markdown(
+            '<div class="ps-brand">Price<span class="ps-brand-accent">Scrapper</span></div>'
+            '<div class="ps-subtitle">Monitoramento de Preços</div>',
+            unsafe_allow_html=True,
+        )
 
         selected_page = st.radio(
             "Navegação",
@@ -52,15 +58,15 @@ def main() -> None:
         )
 
         st.divider()
-        if st.button("🔄 Atualizar dados", use_container_width=True):
+        if st.button("Atualizar dados", use_container_width=True):
             st.rerun()
 
         st.divider()
-        st.caption("**Interfaces da Stack Local**")
+        st.caption("Serviços locais")
         st.markdown(
-            "- [Airflow UI (`:8088`)](http://localhost:8088)\n"
-            "- [Spark Master UI (`:8080`)](http://localhost:8080)\n"
-            "- [SeaweedFS Filer (`:8888`)](http://localhost:8888/buckets/)"
+            "[Airflow](http://localhost:8088) · "
+            "[Spark](http://localhost:8080) · "
+            "[SeaweedFS](http://localhost:8888/buckets/)"
         )
 
     analytics_repo = AnalyticsRepository()

@@ -1,4 +1,4 @@
-"""Wishlist CRUD management view (migrated and modularized from Etapa 2)."""
+"""Minimalist Wishlist CRUD management view."""
 
 from __future__ import annotations
 
@@ -18,13 +18,13 @@ def _items_to_dataframe(items: list[WishlistItem]) -> pd.DataFrame:
                 "ID": item.id,
                 "Produto": item.product_name,
                 "Loja": item.source.capitalize(),
-                "ID Externo": item.external_product_id or "-",
+                "ID Externo": item.external_product_id or "—",
                 "Preço-Alvo": format_currency(item.target_price, item.currency),
                 "Moeda": item.currency,
                 "Status": "Ativo" if item.active else "Inativo",
                 "URL": item.url,
                 "Atualizado em": (
-                    item.updated_at.strftime("%d/%m/%Y %H:%M") if item.updated_at else "-"
+                    item.updated_at.strftime("%d/%m/%Y %H:%M") if item.updated_at else "—"
                 ),
             }
         )
@@ -32,10 +32,8 @@ def _items_to_dataframe(items: list[WishlistItem]) -> pd.DataFrame:
 
 
 def render_wishlist_manager(repo: WishlistRepository) -> None:
-    st.title("🛒 Gestão da Wishlist")
-    st.caption(
-        "Cadastre e gerencie exclusivamente as URLs da Amazon e AliExpress monitoradas pelo coletor anti-bot."
-    )
+    st.title("Wishlist")
+    st.caption("Gerencie as URLs da Amazon e AliExpress monitoradas pelo coletor.")
 
     all_items = repo.list_items()
     total_count = len(all_items)
@@ -44,39 +42,38 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
     aliexpress_count = sum(1 for i in all_items if i.source == "aliexpress")
 
     kpi1, kpi2, kpi3, kpi4 = st.columns(4)
-    kpi1.metric("Total na Wishlist", total_count)
-    kpi2.metric("Ativos (Monitorados)", active_count)
+    kpi1.metric("Total", total_count)
+    kpi2.metric("Ativos", active_count)
     kpi3.metric("Amazon", amazon_count)
     kpi4.metric("AliExpress", aliexpress_count)
 
     st.divider()
 
-    # Section 1: Create new product entry
-    with st.expander("➕ Adicionar novo produto à Wishlist", expanded=(total_count == 0)):
+    with st.expander("Adicionar novo produto", expanded=(total_count == 0)):
         with st.form("create_wishlist_form", clear_on_submit=True):
             col_name, col_url = st.columns([1, 2])
             product_name = col_name.text_input(
-                "Nome do Produto *",
+                "Nome do produto *",
                 placeholder="Ex.: Kindle Paperwhite 16GB",
                 max_chars=255,
             )
             url = col_url.text_input(
-                "URL do Produto (Amazon ou AliExpress) *",
+                "URL (Amazon ou AliExpress) *",
                 placeholder="https://www.amazon.com.br/dp/B09TMN58KL",
             )
 
             col_price, col_curr, col_active = st.columns([1, 1, 1])
             target_price = col_price.number_input(
-                "Preço-Alvo *",
+                "Preço-alvo *",
                 min_value=0.01,
                 step=10.0,
                 value=100.00,
                 format="%.2f",
             )
             currency = col_curr.selectbox("Moeda", options=list(SUPPORTED_CURRENCIES), index=0)
-            active = col_active.checkbox("Monitoramento Ativo", value=True)
+            active = col_active.checkbox("Monitoramento ativo", value=True)
 
-            submitted = st.form_submit_button("Cadastrar Produto", type="primary")
+            submitted = st.form_submit_button("Cadastrar produto", type="primary")
             if submitted:
                 try:
                     payload = build_wishlist_input(
@@ -88,13 +85,12 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
                     )
                     created = repo.create_item(payload)
                     ext_info = (
-                        f" | ID detectado: `{created.external_product_id}`"
+                        f" · ID `{created.external_product_id}`"
                         if created.external_product_id
                         else ""
                     )
                     st.success(
-                        f"Produto **{created.product_name}** cadastrado com sucesso "
-                        f"(loja: `{created.source}`{ext_info})."
+                        f"**{created.product_name}** cadastrado ({created.source}{ext_info})."
                     )
                     st.rerun()
                 except (ValidationError, DuplicateUrlError) as exc:
@@ -102,15 +98,14 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
                 except Exception as exc:
                     st.error(f"Erro inesperado ao cadastrar produto: {exc}")
 
-    # Section 2: Filter & list items
-    st.subheader("📋 Produtos Cadastrados")
+    st.subheader("Produtos cadastrados")
 
     f_col1, f_col2, f_col3 = st.columns([1, 1, 2])
     source_filter = f_col1.selectbox("Loja", options=["Todas", "amazon", "aliexpress"], index=0, key="wl_src")
     status_filter = f_col2.selectbox("Status", options=["Todos", "Ativos", "Inativos"], index=0, key="wl_status")
     search_query = f_col3.text_input(
         "Buscar",
-        placeholder="Filtrar por nome, ASIN/Item ID ou URL...",
+        placeholder="Nome, ASIN/Item ID ou URL...",
         key="wl_search",
     )
 
@@ -136,17 +131,16 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
         use_container_width=True,
         hide_index=True,
         column_config={
-            "URL": st.column_config.LinkColumn("URL", display_text="Abrir link"),
+            "URL": st.column_config.LinkColumn("URL", display_text="Abrir"),
         },
     )
 
     st.divider()
 
-    # Section 3: Edit / Toggle / Delete selected item
-    st.subheader("✏️ Editar ou Remover Produto")
+    st.subheader("Editar ou remover produto")
 
     option_map = {
-        f"#{item.id} — {item.product_name} ({item.source}) [{'Ativo' if item.active else 'Inativo'}]": item
+        f"#{item.id} · {item.product_name} ({item.source}) [{'Ativo' if item.active else 'Inativo'}]": item
         for item in filtered_items
     }
     selected_label = st.selectbox("Selecione o produto", options=list(option_map.keys()), key="wl_edit_sel")
@@ -154,9 +148,9 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
 
     with st.form(f"edit_item_form_{selected_item.id}"):
         e_col1, e_col2, e_col3, e_col4 = st.columns([2, 1, 1, 1])
-        edit_name = e_col1.text_input("Nome do Produto", value=selected_item.product_name, max_chars=255)
+        edit_name = e_col1.text_input("Nome do produto", value=selected_item.product_name, max_chars=255)
         edit_price = e_col2.number_input(
-            "Novo Preço-Alvo",
+            "Novo preço-alvo",
             min_value=0.01,
             step=10.0,
             value=float(selected_item.target_price),
@@ -169,7 +163,7 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
         )
         edit_active = e_col4.checkbox("Ativo", value=selected_item.active)
 
-        save_btn = st.form_submit_button("Salvar Alterações", type="primary")
+        save_btn = st.form_submit_button("Salvar alterações", type="primary")
         if save_btn:
             try:
                 updated = repo.update_item(
@@ -179,23 +173,23 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
                     currency=edit_currency,
                     active=edit_active,
                 )
-                st.success(f"Produto #{updated.id} atualizado com sucesso.")
+                st.success(f"Produto #{updated.id} atualizado.")
                 st.rerun()
             except (ValidationError, ItemNotFoundError) as exc:
                 st.error(str(exc))
 
     act_col1, act_col2 = st.columns([1, 2])
-    toggle_label = "⏸️ Desativar monitoramento" if selected_item.active else "▶️ Reativar monitoramento"
+    toggle_label = "Desativar monitoramento" if selected_item.active else "Reativar monitoramento"
     if act_col1.button(toggle_label, use_container_width=True):
         repo.toggle_active(selected_item.id, not selected_item.active)
         st.rerun()
 
-    with act_col2.expander("🗑️ Zona de Exclusão"):
+    with act_col2.expander("Remover produto"):
         confirm_delete = st.checkbox(
             f"Confirmo remover permanentemente o produto #{selected_item.id} ({selected_item.product_name}).",
             key=f"confirm_del_{selected_item.id}",
         )
-        if st.button("Excluir Produto", type="secondary", disabled=not confirm_delete):
+        if st.button("Excluir produto", type="secondary", disabled=not confirm_delete):
             deleted = repo.delete_item(selected_item.id)
             if deleted:
                 st.warning(f"Produto #{selected_item.id} removido da wishlist.")

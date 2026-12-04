@@ -11,6 +11,7 @@ COPY app/requirements.txt /workspace/app/requirements.txt
 RUN python -m pip install --no-cache-dir --upgrade pip && \
     python -m pip install --no-cache-dir -r /workspace/app/requirements.txt
 
+COPY .streamlit /workspace/.streamlit
 COPY app /workspace/app
 COPY infra/postgres/migrations /workspace/infra/postgres/migrations
 
