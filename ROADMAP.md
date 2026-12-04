@@ -13,7 +13,7 @@ Documentação viva do projeto **Price Scrapper - Data Engineering**, seguindo a
 | **Etapa 3** | `feat/etapa-3-bronze-ingestion` | Pipeline de ingestão Bronze (Coletor Python/Playwright -> Kafka -> SeaweedFS Bronze `raw`) | Concluída |
 | **Etapa 4** | `feat/etapa-4-pyspark-silver-gold` | Transformações PySpark Delta Lake (Silver `cleaned`, Gold `curated` + carga no Postgres) | Concluída |
 | **Etapa 5** | `feat/etapa-5-airflow-telegram` | Orquestração no Airflow + Bot Telegram com idempotência (`alert_history`) | Concluída |
-| **Etapa 6** | `feat/etapa-6-streamlit-dashboard` | Dashboard analítico completo no Streamlit + documentação final | Pendente |
+| **Etapa 6** | `feat/etapa-6-streamlit-dashboard` | Dashboard analítico completo no Streamlit + documentação final | Implementada (aguardando validação de container) |
 
 ---
 
@@ -166,6 +166,19 @@ docker compose exec airflow-scheduler python -m alerts.main
 docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT id, product_id, alerted_price, target_price, avg_price_30d, trigger_reason, status, sent_at FROM alert_history ORDER BY sent_at DESC;"
 ```
 
+## Comandos Úteis (Etapa 6)
+
+```bash
+# 1. Reconstruir e subir o dashboard multipágina Streamlit
+docker compose up -d --build streamlit
+
+# 2. Verificar saúde do container Streamlit
+curl -fsS http://localhost:8501/_stcore/health
+
+# 3. Rodar a suíte completa de testes unitários
+python3 -m unittest discover -s tests -v
+```
+
 ---
 
 ## Checkpoints
@@ -188,3 +201,7 @@ docker compose exec postgres psql -U price_admin -d price_monitor -c "SELECT id,
 - **Etapa 5 (`feat/etapa-5-airflow-telegram`) — Concluída (2026-12-03):**
   - **Implementado:** migração SQL idempotente `infra/postgres/migrations/003_create_alert_history.sql`, pacote `alerts/` (`rules.py`, `telegram_client.py`, `service.py`, `main.py`) com regra `preco_atual <= preco_alvo` OU `preco_atual <= media_30d * 0.85` e idempotência de 24h por produto/faixa de preço (suportando `dry_run` automático sem credenciais), DAG `airflow/dags/price_monitor_pipeline.py` (`price_monitor_medallion_pipeline`), atualização do `infra/airflow/Dockerfile` (`docker==7.1.0`) e `docker-compose.yml`, além de 13 novos testes unitários (`tests/test_alerts.py`, `tests/test_airflow_dag.py`).
   - **Validado em runtime:** rebuild leve do Airflow (`docker==7.1.0`), carregamento da DAG `price_monitor_medallion_pipeline` sem erros de import, execução end-to-end das 5 tasks orquestradas (`collect_wishlist_prices` -> `kafka_to_bronze` -> `bronze_to_silver` -> `silver_to_gold` -> `dispatch_telegram_alerts`) e confirmação de idempotência de 24h em `alert_history`.
+- **Etapa 6 (`feat/etapa-6-streamlit-dashboard`) — Implementada (aguardando validação de container):**
+  - **Implementado:** camada analítica `app/analytics_repository.py`, gráficos Altair interativos em `app/charts.py`, dashboard multipágina em `app/streamlit_app.py` + `app/views/` (`overview.py`, `price_history.py`, `wishlist_manager.py`, `alerts_log.py`), documentação final completa `README.md` (incluindo guia do Bot Telegram e uso diário/agendamento no Windows) e 6 novos testes unitários (`tests/test_analytics_repository.py`, total 57/57 passando).
+  - **Validado localmente:** `py_compile`, 57/57 testes unitários passando (`unittest`) e `docker compose --profile jobs config --quiet`.
+  - **Pendente de validação em runtime:** rebuild do container `streamlit`, healthcheck `:8501` e navegação nas 4 visões do dashboard.
