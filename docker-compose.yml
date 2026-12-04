@@ -409,6 +409,36 @@ services:
     networks:
       - price_scrapper_net
 
+  # ============================================================================
+  # Telegram Alerts — On-Demand Job (Gold -> alert_history + Telegram Bot API)
+  # Run via: docker compose --profile jobs run --rm alerts
+  # ============================================================================
+  alerts:
+    image: price-scrapper-streamlit:3.11
+    profiles: ["jobs"]
+    command: ["python", "-m", "alerts.main"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-price_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_postgres_dev}
+      APP_DB_NAME: ${APP_DB_NAME:-price_monitor}
+      MIGRATIONS_DIR: /workspace/infra/postgres/migrations
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      ALERT_DEDUP_WINDOW_HOURS: ${ALERT_DEDUP_WINDOW_HOURS:-24}
+      ALERT_PRICE_BAND_PCT: ${ALERT_PRICE_BAND_PCT:-2.0}
+    volumes:
+      - ./alerts:/workspace/alerts:ro
+      - ./infra/postgres/migrations:/workspace/infra/postgres/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 128m
+    restart: "no"
+    networks:
+      - price_scrapper_net
+
 networks:
   price_scrapper_net:
     name: price_scrapper_net

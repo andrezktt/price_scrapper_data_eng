@@ -124,23 +124,33 @@ Sem `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`, o serviço executa automaticament
 
 ---
 
-## Adequação para Uso Diário no Windows (Auto-Start & Horários)
+## Adequação para Uso Diário no Windows (Baixo Consumo de RAM)
 
-### Opção A — Subir automaticamente ao ligar o computador (recomendado)
-1. No **Docker Desktop**, abra **Settings → General** e marque **Start Docker Desktop when you sign in to your computer**.
-2. Como todos os serviços core (`postgres`, `seaweedfs`, `kafka`, `spark-master`, `spark-worker`, `airflow-webserver`, `airflow-scheduler`, `streamlit`) usam `restart: unless-stopped`, basta deixá-los rodando (sem rodar `docker compose down`): ao reiniciar o Windows, o Docker Desktop sobe todos automaticamente!
-3. Com a DAG `price_monitor_medallion_pipeline` **despausada** no Airflow, ela rodará automaticamente a cada 6 horas (`0 */6 * * *`) sempre que o PC estiver ligado (`catchup=False` evita rodar atrasos acumulados).
+### Opção A — Modo Efêmero *"Liga → Processa → Desliga"* (**Recomendado: ~160 MB RAM ocioso**)
+Em vez de manter Airflow, Kafka e Spark rodando ociosos (~3 GB de RAM), o projeto inclui scripts prontos para manter apenas **PostgreSQL + Streamlit** ligados e subir os motores pesados apenas durante os ~90 segundos de coleta a cada 6 horas:
 
-### Opção B — Executar em horários fixos específicos (ex.: 09:00 e 19:00)
-1. **Ajustando o cron no Airflow:** altere `DAG_SCHEDULE` em `airflow/dags/price_monitor_pipeline.py` (lembrando que o Airflow usa UTC por padrão; ex.: `0 12,22 * * *` = 09:00 e 19:00 em Brasília BRT/UTC-3).
-2. **Ou via Agendador de Tarefas do Windows (Task Scheduler)** para ligar a stack, rodar 1 ciclo e economizar RAM depois:
-   - Crie um script local `run_daily_check.ps1` (fora do git ou em pasta pessoal) executando:
-     ```powershell
-     Set-Location "C:\Users\andre\Development\projects\engenharia_de_dados\price_scrapper_data_eng"
-     docker compose up -d
-     docker compose exec -T airflow-scheduler airflow dags trigger price_monitor_medallion_pipeline
-     ```
-   - No **Agendador de Tarefas do Windows**, crie uma tarefa básica com gatilho *Ao fazer logon* ou *Diariamente às 09:00* apontando para `powershell.exe -ExecutionPolicy Bypass -File "C:\caminho\run_daily_check.ps1"`.
+1. **Habilitar liberação automática de RAM do WSL2** em `%USERPROFILE%\.wslconfig` (reinicie o Docker Desktop depois):
+   ```ini
+   [wsl2]
+   memory=4GB
+   autoMemoryReclaim=gradual
+   ```
+2. **Garantir que apenas Postgres + Streamlit fiquem ativos no dia a dia:**
+   ```powershell
+   docker compose stop airflow-webserver airflow-scheduler kafka spark-worker spark-master seaweedfs
+   docker compose up -d postgres streamlit
+   ```
+   *(Com `restart: unless-stopped` + Docker Desktop marcado para iniciar com o Windows, apenas `ps-postgres` e `ps-streamlit` subirão automaticamente ao ligar o PC.)*
+3. **Testar 1 ciclo efêmero manualmente e registrar o agendamento de 6 em 6 horas:**
+   ```powershell
+   .\scripts\run_pipeline_ephemeral.ps1
+   .\scripts\register_windows_task.ps1
+   ```
+   - Logs locais em `logs/ephemeral_pipeline.log`.
+   - Para remover o agendamento a qualquer momento: `.\scripts\register_windows_task.ps1 -Unregister`.
+
+### Opção B — Stack completa 24/7 com Apache Airflow (ideal para VPS / Oracle Cloud Free Tier)
+- Deixe todos os serviços rodando (`docker compose up -d`) com a DAG `price_monitor_medallion_pipeline` despausada (`0 */6 * * *`, `catchup=False`).
 
 ---
 
@@ -154,7 +164,7 @@ price_scrapper_data_eng/
 │   └── views/               # Visão Geral, Histórico de Preços, Wishlist, Log de Alertas
 ├── collector/               # Scraper Python (Playwright/Mock) + produtor Kafka
 ├── infra/                   # Dockerfiles (Spark, Airflow), configs SeaweedFS e migrations SQL
-├── scripts/                 # Smoke tests de infraestrutura
+├── scripts/                 # Smoke tests e automação efêmera Windows (.ps1)
 ├── spark_jobs/              # Jobs PySpark (Bronze, Silver, Gold + transformações puras)
 ├── tests/                   # Suíte de testes unitários (stdlib unittest)
 ├── docker-compose.yml
