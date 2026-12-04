@@ -18,7 +18,7 @@ def render_price_history(analytics_repo: AnalyticsRepository, theme_mode: str = 
         st.info("Nenhum produto sincronizado ainda. Cadastre itens na Wishlist e execute o pipeline.")
         return
 
-    c1, c2 = st.columns([3, 1])
+    c1, c2 = st.columns([3, 1], gap="medium")
     product_labels = {
         f"{p['product_name']} ({p['source'].capitalize()}) · {p['sample_count']} coleta(s)": p
         for p in products
@@ -35,7 +35,7 @@ def render_price_history(analytics_repo: AnalyticsRepository, theme_mode: str = 
     period_label = c2.selectbox("Período", options=list(period_options.keys()), index=1, key="ph_period")
     days = period_options[period_label]
 
-    m1, m2, m3, m4, m5 = st.columns(5)
+    m1, m2, m3, m4, m5 = st.columns(5, gap="medium")
     m1.metric("Atual", format_brl(selected["current_price_brl"]))
     m2.metric("Alvo", format_brl(selected["target_price_brl"]))
     m3.metric("Média 30d", format_brl(selected["avg_price_30d_brl"]))

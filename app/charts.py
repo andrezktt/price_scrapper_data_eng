@@ -13,7 +13,7 @@ def build_price_history_chart(
     avg_price_30d_brl: float | None = None,
     theme_mode: str = "dark",
 ):
-    """Build a minimalist layered time-series chart comparing BRL price vs target & 30d avg."""
+    """Build a crisp layered time-series chart comparing BRL price vs target & 30d avg."""
     import altair as alt
     import pandas as pd
 
@@ -29,40 +29,31 @@ def build_price_history_chart(
                 tickColor=t["border"],
                 domainColor=t["border"],
                 gridColor=t["chart_grid"],
+                labelPadding=8,
             ),
         ),
     )
 
-    price_area = base.mark_area(
-        line={"color": t["chart_line"], "strokeWidth": 2.5},
-        color=alt.Gradient(
-            gradient="linear",
-            stops=[
-                alt.GradientStop(color=t["chart_grad_top"], offset=0),
-                alt.GradientStop(color=t["chart_grad_bottom"], offset=1),
-            ],
-            x1=1,
-            x2=1,
-            y1=1,
-            y2=0,
-        ),
-    ).encode(
+    y_scale = alt.Scale(zero=False, nice=True, padding=18)
+
+    price_line = base.mark_line(color=t["chart_line"], strokeWidth=2.5).encode(
         y=alt.Y(
             "price_brl:Q",
             title="Preço (R$)",
-            scale=alt.Scale(zero=False),
+            scale=y_scale,
             axis=alt.Axis(
                 labelColor=t["muted"],
                 titleColor=t["muted"],
                 gridColor=t["chart_grid"],
                 domainColor=t["border"],
                 tickColor=t["border"],
+                labelPadding=8,
             ),
         ),
     )
 
-    price_points = base.mark_circle(color=t["chart_point"], size=68, opacity=0.95).encode(
-        y=alt.Y("price_brl:Q", scale=alt.Scale(zero=False)),
+    price_points = base.mark_circle(color=t["chart_point"], size=72, opacity=0.95).encode(
+        y=alt.Y("price_brl:Q", scale=y_scale),
         tooltip=[
             alt.Tooltip("collected_at:T", title="Coletado em", format="%d/%m/%Y %H:%M"),
             alt.Tooltip("price_brl:Q", title="Preço (R$)", format=",.2f"),
@@ -71,7 +62,7 @@ def build_price_history_chart(
         ],
     )
 
-    layers = [price_area, price_points]
+    layers = [price_line, price_points]
 
     ref_rows = []
     if target_price_brl is not None and target_price_brl > 0:
@@ -97,7 +88,7 @@ def build_price_history_chart(
             alt.Chart(ref_df)
             .mark_rule(strokeDash=[6, 4], strokeWidth=1.8)
             .encode(
-                y="value:Q",
+                y=alt.Y("value:Q", scale=y_scale),
                 color=alt.Color(
                     "label:N",
                     title=None,
@@ -117,7 +108,7 @@ def build_price_history_chart(
 
     return (
         alt.layer(*layers)
-        .properties(height=360, background="transparent")
+        .properties(height=360, background="transparent", padding={"top": 10, "right": 12, "bottom": 8, "left": 8})
         .configure_view(strokeWidth=0)
         .interactive()
     )
@@ -138,7 +129,13 @@ def build_discount_comparison_chart(promos_df: Any, theme_mode: str = "dark"):
                 "product_name:N",
                 sort="-x",
                 title=None,
-                axis=alt.Axis(labelColor=t["text"], domainColor=t["border"], tickSize=0, labelPadding=8),
+                axis=alt.Axis(
+                    labelColor=t["text"],
+                    domainColor=t["border"],
+                    tickSize=0,
+                    labelPadding=10,
+                    labelLimit=260,
+                ),
             ),
             x=alt.X(
                 "discount_vs_avg_30d_pct:Q",
@@ -148,6 +145,7 @@ def build_discount_comparison_chart(promos_df: Any, theme_mode: str = "dark"):
                     titleColor=t["muted"],
                     gridColor=t["chart_grid"],
                     domainColor=t["border"],
+                    labelPadding=6,
                 ),
             ),
             color=alt.condition(
@@ -174,6 +172,10 @@ def build_discount_comparison_chart(promos_df: Any, theme_mode: str = "dark"):
 
     return (
         alt.layer(bars, threshold_rule)
-        .properties(height=max(180, 46 * len(promos_df)), background="transparent")
+        .properties(
+            height=max(180, 48 * len(promos_df)),
+            background="transparent",
+            padding={"top": 8, "right": 12, "bottom": 8, "left": 8},
+        )
         .configure_view(strokeWidth=0)
     )

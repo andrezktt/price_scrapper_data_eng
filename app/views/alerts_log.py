@@ -32,7 +32,7 @@ def render_alerts_log(analytics_repo: AnalyticsRepository) -> None:
     all_recent = analytics_repo.list_alert_history(limit=500)
     counts = compute_alert_status_counts(all_recent)
 
-    k1, k2, k3, k4 = st.columns(4)
+    k1, k2, k3, k4 = st.columns(4, gap="medium")
     k1.metric("Total", counts["total"])
     k2.metric("Enviados", counts["sent"])
     k3.metric("Simulações", counts["dry_run"])
@@ -40,7 +40,7 @@ def render_alerts_log(analytics_repo: AnalyticsRepository) -> None:
 
     st.divider()
 
-    f1, f2, f3 = st.columns([1, 1, 1])
+    f1, f2, f3 = st.columns([1, 1, 1], gap="medium")
     status_filter = f1.selectbox("Status", options=["Todos", "sent", "dry_run", "failed"], index=0, key="al_status")
     source_filter = f2.selectbox("Loja", options=["Todas", "amazon", "aliexpress"], index=0, key="al_src")
     limit = f3.selectbox("Limite", options=[25, 50, 100, 250], index=2, key="al_limit")

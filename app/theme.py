@@ -10,7 +10,7 @@ THEMES: dict[ThemeMode, dict[str, str]] = {
     "dark": {
         "page_bg": "#0F1020",
         "sidebar_bg": "#15172B",
-        "card_bg": "#191C33",
+        "card_bg": "#181B32",
         "input_bg": "#1E223D",
         "border": "#2A2E52",
         "text": "#ECEDFA",
@@ -22,12 +22,10 @@ THEMES: dict[ThemeMode, dict[str, str]] = {
         "badge_text": "#C4B5FD",
         "success": "#34D399",
         "chart_line": "#7C7FF2",
-        "chart_point": "#A5B4FC",
-        "chart_grad_top": "rgba(124, 127, 242, 0.28)",
-        "chart_grad_bottom": "rgba(124, 127, 242, 0.02)",
+        "chart_point": "#C4B5FD",
         "chart_grid": "#232746",
         "chart_neutral_bar": "#3B3F6E",
-        "shadow": "0 2px 8px rgba(0, 0, 0, 0.25)",
+        "shadow": "0 2px 10px rgba(0, 0, 0, 0.22)",
         "color_scheme": "dark",
     },
     "light": {
@@ -46,11 +44,9 @@ THEMES: dict[ThemeMode, dict[str, str]] = {
         "success": "#10B981",
         "chart_line": "#5B5CE6",
         "chart_point": "#4338CA",
-        "chart_grad_top": "rgba(91, 92, 230, 0.20)",
-        "chart_grad_bottom": "rgba(91, 92, 230, 0.01)",
         "chart_grid": "#EEF0FA",
         "chart_neutral_bar": "#C7D2FE",
-        "shadow": "0 1px 3px rgba(30, 27, 75, 0.05)",
+        "shadow": "0 1px 4px rgba(30, 27, 75, 0.05)",
         "color_scheme": "light",
     },
 }
@@ -63,7 +59,7 @@ def get_theme_tokens(mode: str = "dark") -> dict[str, str]:
 
 
 def build_theme_css(mode: str = "dark") -> str:
-    """Generate unified CSS overriding all Streamlit surfaces so backgrounds never clash."""
+    """Generate clean, spacious CSS without accidentally boxing Streamlit layout wrappers."""
     t = get_theme_tokens(mode)
     return f"""
 <style>
@@ -80,10 +76,10 @@ header[data-testid="stHeader"] {{
     color: {t["text"]} !important;
 }}
 
+/* Generous, balanced container spacing */
 .block-container {{
-    padding-top: 2rem;
-    padding-bottom: 2.5rem;
-    max-width: 1220px;
+    padding: 2.5rem 3rem 3.5rem 3rem !important;
+    max-width: 1240px !important;
 }}
 
 footer {{ visibility: hidden; }}
@@ -103,23 +99,27 @@ h1, h2, h3 {{
     font-weight: 600;
 }}
 h1 {{
-    font-size: 1.75rem !important;
-    margin-bottom: 0.2rem !important;
+    font-size: 1.85rem !important;
+    margin-bottom: 0.3rem !important;
 }}
 h2, h3 {{
-    font-size: 1.12rem !important;
-    margin-top: 1.25rem !important;
+    font-size: 1.15rem !important;
+    margin-top: 1.5rem !important;
+    margin-bottom: 0.75rem !important;
 }}
 [data-testid="stCaptionContainer"] p,
 .stCaption {{
     color: {t["muted"]} !important;
+    font-size: 0.88rem !important;
 }}
 
-/* Sidebar */
-section[data-testid="stSidebar"],
-section[data-testid="stSidebar"] > div {{
+/* Sidebar — clean surface with generous inner padding, no inner wrapper borders */
+section[data-testid="stSidebar"] {{
     background-color: {t["sidebar_bg"]} !important;
-    border-right: 1px solid {t["border"]};
+    border-right: 1px solid {t["border"]} !important;
+}}
+section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {{
+    padding: 1.75rem 1.25rem !important;
 }}
 section[data-testid="stSidebar"] a {{
     color: {t["primary"]} !important;
@@ -129,10 +129,10 @@ section[data-testid="stSidebar"] a:hover {{
     text-decoration: underline;
 }}
 section[data-testid="stSidebar"] .stRadio > div[role="radiogroup"] {{
-    gap: 0.3rem;
+    gap: 0.35rem;
 }}
 section[data-testid="stSidebar"] .stRadio label {{
-    padding: 0.45rem 0.75rem;
+    padding: 0.5rem 0.75rem;
     border-radius: 8px;
     transition: background-color 0.15s ease;
 }}
@@ -140,35 +140,47 @@ section[data-testid="stSidebar"] .stRadio label:hover {{
     background-color: {t["badge_bg"]};
 }}
 
-/* Unified KPI cards, bordered containers, forms, and expanders */
+/* KPI metric cards */
 [data-testid="stMetric"] {{
     background-color: {t["card_bg"]} !important;
     border: 1px solid {t["border"]} !important;
     border-radius: 12px;
-    padding: 0.95rem 1.15rem;
+    padding: 1.1rem 1.25rem !important;
     box-shadow: {t["shadow"]};
 }}
 [data-testid="stMetricLabel"] p,
 [data-testid="stMetricLabel"] {{
     color: {t["muted"]} !important;
-    font-size: 0.82rem;
-    font-weight: 500;
+    font-size: 0.82rem !important;
+    font-weight: 500 !important;
+    margin-bottom: 0.25rem !important;
 }}
 [data-testid="stMetricValue"] {{
     color: {t["text"]} !important;
-    font-size: 1.5rem;
-    font-weight: 600;
+    font-size: 1.55rem !important;
+    font-weight: 600 !important;
 }}
 
-[data-testid="stVerticalBlockBorderWrapper"],
-[data-testid="stForm"],
+/* Forms & Expanders — cleanly padded */
+[data-testid="stForm"] {{
+    background-color: {t["card_bg"]} !important;
+    border: 1px solid {t["border"]} !important;
+    border-radius: 12px !important;
+    padding: 1.4rem 1.5rem !important;
+}}
 [data-testid="stExpander"] {{
     background-color: {t["card_bg"]} !important;
     border: 1px solid {t["border"]} !important;
     border-radius: 12px !important;
+    overflow: hidden;
 }}
-[data-testid="stExpander"] summary {{
+[data-testid="stExpander"] details summary {{
+    padding: 0.85rem 1.15rem !important;
     color: {t["text"]} !important;
+    font-weight: 500;
+}}
+[data-testid="stExpander"] [data-testid="stExpanderDetails"] {{
+    padding: 0.25rem 1.15rem 1.15rem 1.15rem !important;
 }}
 
 /* Inputs & Selects */
@@ -191,6 +203,7 @@ section[data-testid="stSidebar"] .stRadio label:hover {{
 .stLinkButton > a {{
     border-radius: 8px !important;
     font-weight: 500 !important;
+    padding: 0.5rem 1rem !important;
     border: 1px solid {t["border"]} !important;
     background-color: {t["card_bg"]} !important;
     color: {t["text"]} !important;
@@ -226,34 +239,83 @@ section[data-testid="stSidebar"] .stRadio label:hover {{
 
 hr {{
     border-color: {t["border"]} !important;
-    margin: 1.35rem 0 !important;
+    margin: 1.65rem 0 !important;
 }}
 
-/* Brand & Badge */
+/* Brand & Promo Highlight Cards */
 .ps-brand {{
-    font-size: 1.2rem;
+    font-size: 1.25rem;
     font-weight: 700;
     color: {t["text"]};
     letter-spacing: -0.02em;
-    margin-bottom: 0.1rem;
+    margin-bottom: 0.15rem;
 }}
 .ps-brand-accent {{
     color: {t["primary"]};
 }}
 .ps-subtitle {{
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     color: {t["muted"]};
-    margin-bottom: 1rem;
+    margin-bottom: 1.25rem;
+}}
+.ps-deal-card {{
+    background-color: {t["card_bg"]};
+    border: 1px solid {t["border"]};
+    border-radius: 12px;
+    padding: 1.25rem 1.35rem;
+    box-shadow: {t["shadow"]};
+    margin-bottom: 0.75rem;
 }}
 .ps-badge {{
     display: inline-block;
-    padding: 0.16rem 0.6rem;
+    padding: 0.2rem 0.65rem;
     border-radius: 999px;
     font-size: 0.74rem;
     font-weight: 600;
     background-color: {t["badge_bg"]};
     color: {t["badge_text"]};
-    margin-bottom: 0.45rem;
+    margin-bottom: 0.65rem;
+}}
+.ps-deal-title {{
+    font-size: 1.02rem;
+    font-weight: 600;
+    color: {t["text"]};
+    margin-bottom: 0.75rem;
+}}
+.ps-deal-price {{
+    font-size: 1.65rem;
+    font-weight: 700;
+    color: {t["text"]};
+    line-height: 1.2;
+}}
+.ps-deal-delta {{
+    font-size: 0.84rem;
+    font-weight: 500;
+    color: {t["success"]};
+    margin-top: 0.2rem;
+    margin-bottom: 0.8rem;
+}}
+.ps-deal-meta {{
+    font-size: 0.82rem;
+    color: {t["muted"]};
+    margin-bottom: 1rem;
+}}
+.ps-deal-link {{
+    display: block;
+    text-align: center;
+    padding: 0.55rem 0.9rem;
+    border-radius: 8px;
+    border: 1px solid {t["border"]};
+    background-color: {t["input_bg"]};
+    color: {t["text"]} !important;
+    text-decoration: none !important;
+    font-size: 0.88rem;
+    font-weight: 500;
+    transition: border-color 0.15s ease, color 0.15s ease;
+}}
+.ps-deal-link:hover {{
+    border-color: {t["primary"]};
+    color: {t["primary"]} !important;
 }}
 </style>
 """

@@ -41,7 +41,7 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
     amazon_count = sum(1 for i in all_items if i.source == "amazon")
     aliexpress_count = sum(1 for i in all_items if i.source == "aliexpress")
 
-    kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+    kpi1, kpi2, kpi3, kpi4 = st.columns(4, gap="medium")
     kpi1.metric("Total", total_count)
     kpi2.metric("Ativos", active_count)
     kpi3.metric("Amazon", amazon_count)
@@ -51,7 +51,7 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
 
     with st.expander("Adicionar novo produto", expanded=(total_count == 0)):
         with st.form("create_wishlist_form", clear_on_submit=True):
-            col_name, col_url = st.columns([1, 2])
+            col_name, col_url = st.columns([1, 2], gap="medium")
             product_name = col_name.text_input(
                 "Nome do produto *",
                 placeholder="Ex.: Kindle Paperwhite 16GB",
@@ -62,7 +62,7 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
                 placeholder="https://www.amazon.com.br/dp/B09TMN58KL",
             )
 
-            col_price, col_curr, col_active = st.columns([1, 1, 1])
+            col_price, col_curr, col_active = st.columns([1, 1, 1], gap="medium", vertical_alignment="bottom")
             target_price = col_price.number_input(
                 "Preço-alvo *",
                 min_value=0.01,
@@ -100,7 +100,7 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
 
     st.subheader("Produtos cadastrados")
 
-    f_col1, f_col2, f_col3 = st.columns([1, 1, 2])
+    f_col1, f_col2, f_col3 = st.columns([1, 1, 2], gap="medium")
     source_filter = f_col1.selectbox("Loja", options=["Todas", "amazon", "aliexpress"], index=0, key="wl_src")
     status_filter = f_col2.selectbox("Status", options=["Todos", "Ativos", "Inativos"], index=0, key="wl_status")
     search_query = f_col3.text_input(
@@ -147,7 +147,7 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
     selected_item = option_map[selected_label]
 
     with st.form(f"edit_item_form_{selected_item.id}"):
-        e_col1, e_col2, e_col3, e_col4 = st.columns([2, 1, 1, 1])
+        e_col1, e_col2, e_col3, e_col4 = st.columns([2, 1, 1, 0.8], gap="medium", vertical_alignment="bottom")
         edit_name = e_col1.text_input("Nome do produto", value=selected_item.product_name, max_chars=255)
         edit_price = e_col2.number_input(
             "Novo preço-alvo",
@@ -178,7 +178,7 @@ def render_wishlist_manager(repo: WishlistRepository) -> None:
             except (ValidationError, ItemNotFoundError) as exc:
                 st.error(str(exc))
 
-    act_col1, act_col2 = st.columns([1, 2])
+    act_col1, act_col2 = st.columns([1, 2], gap="medium")
     toggle_label = "Desativar monitoramento" if selected_item.active else "Reativar monitoramento"
     if act_col1.button(toggle_label, use_container_width=True):
         repo.toggle_active(selected_item.id, not selected_item.active)
