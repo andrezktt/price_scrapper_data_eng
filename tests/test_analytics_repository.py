@@ -200,6 +200,20 @@ class TestAnalyticsRepository(unittest.TestCase):
         self.assertIn("source = %s", sql)
         self.assertEqual(params, ["sent", "amazon", 500])
 
+    def test_theme_tokens_and_css_for_dark_and_light_modes(self) -> None:
+        from app.theme import build_theme_css, get_theme_tokens
+
+        dark = get_theme_tokens("dark")
+        light = get_theme_tokens("light")
+        fallback = get_theme_tokens("unknown")
+
+        self.assertEqual(dark, fallback)
+        self.assertEqual(dark["color_scheme"], "dark")
+        self.assertEqual(light["color_scheme"], "light")
+        self.assertEqual(light["page_bg"], "#FFFFFF")
+        self.assertIn(dark["page_bg"], build_theme_css("dark"))
+        self.assertIn(light["page_bg"], build_theme_css("light"))
+
 
 if __name__ == "__main__":
     unittest.main()

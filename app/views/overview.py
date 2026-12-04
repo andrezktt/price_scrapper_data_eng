@@ -44,7 +44,7 @@ def _promos_to_display_df(rows: list[GoldPromoRow]) -> pd.DataFrame:
     return pd.DataFrame(data)
 
 
-def render_overview(analytics_repo: AnalyticsRepository) -> None:
+def render_overview(analytics_repo: AnalyticsRepository, theme_mode: str = "dark") -> None:
     st.title("Visão Geral")
     kpis = analytics_repo.get_dashboard_kpis()
     last_ts = (
@@ -126,5 +126,5 @@ def render_overview(analytics_repo: AnalyticsRepository) -> None:
             for r in rows
         ]
     )
-    st.altair_chart(build_discount_comparison_chart(chart_df), use_container_width=True)
-    st.caption("Linha tracejada roxa indica o gatilho de 15% abaixo da média móvel de 30 dias.")
+    st.altair_chart(build_discount_comparison_chart(chart_df, theme_mode=theme_mode), use_container_width=True)
+    st.caption("Linha tracejada violeta indica o gatilho de 15% abaixo da média móvel de 30 dias.")

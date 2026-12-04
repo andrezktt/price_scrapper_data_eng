@@ -1,4 +1,4 @@
-"""Etapa 6 — Minimalist Multipage Analytical Dashboard & Wishlist Manager."""
+"""Etapa 6 — Minimalist Multipage Analytical Dashboard with Dark (default) & Light Mode."""
 
 from __future__ import annotations
 
@@ -35,7 +35,12 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="expanded",
     )
-    apply_minimal_theme()
+
+    if "ui_theme" not in st.session_state:
+        st.session_state["ui_theme"] = "dark"
+
+    theme_mode: str = st.session_state["ui_theme"]
+    apply_minimal_theme(theme_mode)
 
     try:
         _bootstrap_database()
@@ -58,6 +63,12 @@ def main() -> None:
         )
 
         st.divider()
+
+        toggle_label = "Alternar para modo claro" if theme_mode == "dark" else "Alternar para modo escuro"
+        if st.button(toggle_label, use_container_width=True):
+            st.session_state["ui_theme"] = "light" if theme_mode == "dark" else "dark"
+            st.rerun()
+
         if st.button("Atualizar dados", use_container_width=True):
             st.rerun()
 
@@ -73,9 +84,9 @@ def main() -> None:
     wishlist_repo = WishlistRepository()
 
     if selected_page == PAGES[0]:
-        render_overview(analytics_repo)
+        render_overview(analytics_repo, theme_mode=theme_mode)
     elif selected_page == PAGES[1]:
-        render_price_history(analytics_repo)
+        render_price_history(analytics_repo, theme_mode=theme_mode)
     elif selected_page == PAGES[2]:
         render_wishlist_manager(wishlist_repo)
     elif selected_page == PAGES[3]:

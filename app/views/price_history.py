@@ -9,7 +9,7 @@ from app.analytics_repository import AnalyticsRepository, format_brl, format_cur
 from app.charts import build_price_history_chart
 
 
-def render_price_history(analytics_repo: AnalyticsRepository) -> None:
+def render_price_history(analytics_repo: AnalyticsRepository, theme_mode: str = "dark") -> None:
     st.title("Histórico de Preços")
     st.caption("Evolução temporal comparada ao preço-alvo e à média móvel de 30 dias.")
 
@@ -71,6 +71,7 @@ def render_price_history(analytics_repo: AnalyticsRepository) -> None:
             avg_price_30d_brl=(
                 float(selected["avg_price_30d_brl"]) if selected["avg_price_30d_brl"] is not None else None
             ),
+            theme_mode=theme_mode,
         ),
         use_container_width=True,
     )
