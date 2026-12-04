@@ -14,6 +14,7 @@ x-spark-env: &spark-env
   AIRFLOW_DB_NAME: ${AIRFLOW_DB_NAME:-airflow}
   KAFKA_BOOTSTRAP_SERVERS: kafka:9092
   KAFKA_RAW_TOPIC: ${KAFKA_RAW_TOPIC:-ecommerce.prices.raw}
+  USD_TO_BRL_FALLBACK_RATE: ${USD_TO_BRL_FALLBACK_RATE:-5.50}
 
 x-airflow-common: &airflow-common
   build:
@@ -76,8 +77,9 @@ services:
       -ip=seaweedfs
       -ip.bind=0.0.0.0
       -master.port=9333
+      -master.volumeSizeLimitMB=256
       -volume.port=8080
-      -volume.max=10
+      -volume.max=0
       -filer
       -filer.port=8888
       -s3
@@ -204,6 +206,7 @@ services:
     volumes:
       - ./scripts:/opt/spark/scripts:ro
       - ./spark_jobs:/opt/spark/jobs:ro
+      - ./infra/postgres/migrations:/opt/spark/migrations:ro
     depends_on:
       seaweedfs-init:
         condition: service_completed_successfully
