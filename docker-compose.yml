@@ -361,6 +361,23 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-price_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_postgres_dev}
       APP_DB_NAME: ${APP_DB_NAME:-price_monitor}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_RAW_TOPIC: ${KAFKA_RAW_TOPIC:-ecommerce.prices.raw}
+      SCRAPER_MODE: ${SCRAPER_MODE:-playwright}
+      SCRAPER_MIN_DELAY_SEC: ${SCRAPER_MIN_DELAY_SEC:-3}
+      SCRAPER_MAX_DELAY_SEC: ${SCRAPER_MAX_DELAY_SEC:-8}
+      SCRAPER_TIMEOUT_MS: ${SCRAPER_TIMEOUT_MS:-30000}
+      COLLECTOR_IMAGE: price-scrapper-collector:3.11
+      SPARK_MASTER_CONTAINER: ps-spark-master
+      SPARK_MASTER_URL: spark://spark-master:7077
+      DOCKER_NETWORK: price_scrapper_net
+      EPHEMERAL_AUTO_STOP: ${EPHEMERAL_AUTO_STOP:-true}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      ALERT_DEDUP_WINDOW_HOURS: ${ALERT_DEDUP_WINDOW_HOURS:-24}
+      ALERT_PRICE_BAND_PCT: ${ALERT_PRICE_BAND_PCT:-2.0}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
     ports:
       - "${STREAMLIT_PORT:-8501}:8501"
     depends_on:
