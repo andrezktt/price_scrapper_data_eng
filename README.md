@@ -476,7 +476,8 @@ Ideal para rodar no seu PC pessoal a cada **6 horas** enquanto o computador esti
    powershell -ExecutionPolicy Bypass -File .\scripts\run_pipeline_ephemeral.ps1
    powershell -ExecutionPolicy Bypass -File .\scripts\register_windows_task.ps1
    ```
-   - Acompanhar logs: `Get-Content .\logs\ephemeral_pipeline.log -Tail 50`
+   - **Disparo manual em 1 clique pelo navegador:** no dashboard `http://localhost:8501`, basta clicar em **Atualizar dados** na barra lateral para ligar os motores efêmeros, coletar preços, executar Bronze → Silver → Gold, avaliar alertas Telegram e liberar a RAM automaticamente, acompanhando o progresso em tempo real.
+   - Acompanhar logs do agendamento: `Get-Content .\logs\ephemeral_pipeline.log -Tail 50`
    - Disparar manualmente pelo Agendador: `Start-ScheduledTask -TaskName 'PriceScrapperEvery6Hours'`
    - Remover agendamento: `powershell -ExecutionPolicy Bypass -File .\scripts\register_windows_task.ps1 -Unregister`
 

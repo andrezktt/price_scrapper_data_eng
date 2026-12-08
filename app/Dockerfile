@@ -13,6 +13,7 @@ RUN python -m pip install --no-cache-dir --upgrade pip && \
 
 COPY .streamlit /workspace/.streamlit
 COPY app /workspace/app
+COPY alerts /workspace/alerts
 COPY infra/postgres/migrations /workspace/infra/postgres/migrations
 
 EXPOSE 8501
