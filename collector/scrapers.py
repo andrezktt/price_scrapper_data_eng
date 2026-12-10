@@ -78,6 +78,99 @@ class MockScraper:
         return events
 
 
+_AMAZON_LIVE_PRICE_JS = """
+() => {
+  const isIgnored = (el) => {
+    if (!el) return true;
+    return Boolean(
+      el.closest('[data-a-strike="true"], .a-text-price, .basisPrice, .priceBlockStrikePriceString, del, s, strike, #installmentCalculator_feature_div, .a-carousel-container')
+    );
+  };
+
+  const readPriceNode = (node) => {
+    if (!node || isIgnored(node)) return null;
+    const whole = node.querySelector('.a-price-whole');
+    if (whole) {
+      const sym = (node.querySelector('.a-price-symbol')?.textContent || 'R$').trim();
+      const w = (whole.textContent || '').replace(/[,.\\s]+$/g, '').trim();
+      const frac = (node.querySelector('.a-price-fraction')?.textContent || '00').replace(/\\D/g, '') || '00';
+      if (w && /\\d/.test(w)) {
+        const sep = sym.toUpperCase().includes('R$') ? ',' : '.';
+        return `${sym} ${w}${sep}${frac}`.trim();
+      }
+    }
+    const off = node.querySelector('.a-offscreen');
+    const txt = (off?.textContent || node.textContent || '').replace(/\\s+/g, ' ').trim();
+    if (txt && /\\d/.test(txt) && !txt.includes('%')) return txt;
+    return null;
+  };
+
+  const selectors = [
+    '#corePriceDisplay_desktop_feature_div .priceToPay',
+    '#corePrice_feature_div .priceToPay',
+    '#apex_desktop .priceToPay',
+    '#desktop_buybox .priceToPay',
+    '.apexPriceToPay',
+    '.priceToPay',
+    '#corePriceDisplay_desktop_feature_div .a-price:not(.a-text-price):not([data-a-strike="true"])',
+    '#corePrice_feature_div .a-price:not(.a-text-price):not([data-a-strike="true"])',
+    '#desktop_buybox .a-price:not(.a-text-price):not([data-a-strike="true"])',
+    '#apex_desktop .a-price:not(.a-text-price):not([data-a-strike="true"])',
+    '#price_inside_buybox',
+    '#newBuyBoxPrice',
+    '#priceblock_dealprice',
+    '#priceblock_ourprice',
+    '#price',
+    '#tmmSwatches .swatchElement.selected .a-color-price',
+    '#tmmSwatches .swatchElement.selected .slot-price',
+  ];
+
+  for (const sel of selectors) {
+    for (const el of document.querySelectorAll(sel)) {
+      const val = readPriceNode(el);
+      if (val) return val;
+    }
+  }
+  return null;
+}
+"""
+
+_ALIEXPRESS_LIVE_PRICE_JS = """
+() => {
+  const selectors = [
+    '[class*="price--currentPriceText"]',
+    '[class*="price--current--"]',
+    '[data-pl="product-price"]',
+    '.product-price-value',
+    '.uniform-banner-box-price',
+  ];
+  for (const sel of selectors) {
+    for (const el of document.querySelectorAll(sel)) {
+      if (el.closest('del, s, [class*="original"]')) continue;
+      const txt = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (txt && /\\d/.test(txt) && !txt.includes('%')) return txt;
+    }
+  }
+  return null;
+}
+"""
+
+
+def _extract_live_price_from_page(page: object, source: str) -> str | None:
+    """Query live Chromium DOM for the exact visible sale price (excluding strikethrough prices)."""
+    normalized = source.lower().strip()
+    script = _AMAZON_LIVE_PRICE_JS if normalized == "amazon" else _ALIEXPRESS_LIVE_PRICE_JS if normalized == "aliexpress" else None
+    if not script:
+        return None
+    try:
+        result = page.evaluate(script)  # type: ignore[attr-defined]
+        if isinstance(result, str) and result.strip():
+            return result.strip()
+    except Exception as exc:
+        logger.debug("[playwright] Live DOM price extraction fallback (%s): %s", source, exc)
+    return None
+
+
 class PlaywrightScraper:
     """Headless Chromium scraper with randomized anti-bot delays and realistic headers."""
 
@@ -156,6 +249,17 @@ class PlaywrightScraper:
                             )
                         else:
                             parsed = parse_product_html(item.source, html)
+                            raw_price_text = parsed.raw_price_text
+                            scrape_status = parsed.scrape_status
+                            error_message = parsed.error_message
+
+                            if scrape_status != "blocked_captcha":
+                                live_price = _extract_live_price_from_page(page, item.source)
+                                if live_price:
+                                    raw_price_text = live_price
+                                    scrape_status = "ok"
+                                    error_message = None
+
                             event = RawPriceEvent.create(
                                 wishlist_id=item.id,
                                 source=item.source,
@@ -163,11 +267,11 @@ class PlaywrightScraper:
                                 url=item.url,
                                 wishlist_product_name=item.product_name,
                                 scraped_title=parsed.title,
-                                raw_price_text=parsed.raw_price_text,
+                                raw_price_text=raw_price_text,
                                 currency_hint=item.currency,
                                 availability_text=parsed.availability_text,
-                                scrape_status=parsed.scrape_status,
-                                error_message=parsed.error_message,
+                                scrape_status=scrape_status,
+                                error_message=error_message,
                                 scraper_mode="playwright",
                                 http_status=http_status,
                             )
