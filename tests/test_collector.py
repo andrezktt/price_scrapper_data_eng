@@ -72,6 +72,76 @@ class TestCollectorParsers(unittest.TestCase):
         self.assertEqual(parsed.scrape_status, "ok")
         self.assertEqual(parsed.raw_price_text, "R$ 349,90")
 
+    def test_parse_amazon_ignores_strikethrough_basis_price_when_pricetopay_offscreen_is_empty(self) -> None:
+        """Regression test for Amazon BR discounted book/agenda (e.g. Ano Todavia 2027: R$ 82,59 vs De: R$ 119,90)."""
+        html = """
+        <html><body>
+          <span id="productTitle">Ano Todavia 2027: Especial 10 anos</span>
+          <div class="a-carousel-container">
+            <span class="a-price"><span class="a-offscreen">R$ 199,90</span></span>
+          </div>
+          <div id="installmentCalculator_feature_div">
+            <span class="a-offscreen">R$ 91,60</span>
+          </div>
+          <div id="corePriceDisplay_desktop_feature_div">
+            <span class="savingsPercentage">-31%</span>
+            <span class="a-price aok-align-center reinventPricePriceToPayMargin priceToPay" data-a-size="xl">
+              <span class="a-offscreen"> </span>
+              <span aria-hidden="true">
+                <span class="a-price-symbol">R$</span>
+                <span class="a-price-whole">82<span class="a-price-decimal">,</span></span>
+                <span class="a-price-fraction">59</span>
+              </span>
+            </span>
+            <span class="basisPrice">
+              De: <span class="a-price a-text-price" data-a-strike="true">
+                <span class="a-offscreen">R$119,90</span>
+              </span>
+            </span>
+          </div>
+          <div id="availability"><span>Em estoque</span></div>
+        </body></html>
+        """
+        parsed = parse_product_html("amazon", html)
+        self.assertEqual(parsed.scrape_status, "ok")
+        self.assertEqual(parsed.raw_price_text, "R$ 82,59")
+
+    def test_parse_amazon_ignores_earlier_strikethrough_and_reads_selected_book_swatch(self) -> None:
+        html = """
+        <html><body>
+          <span id="productTitle">Livro Exemplo</span>
+          <span class="a-price a-text-price" data-a-strike="true">
+            <span class="a-offscreen">R$ 119,90</span>
+          </span>
+          <div id="tmmSwatches">
+            <li class="swatchElement unselected">
+              <span class="a-color-price">R$ 149,90</span>
+            </li>
+            <li class="swatchElement selected">
+              <span class="a-color-price">R$ 82,59</span>
+            </li>
+          </div>
+        </body></html>
+        """
+        parsed = parse_product_html("amazon", html)
+        self.assertEqual(parsed.scrape_status, "ok")
+        self.assertEqual(parsed.raw_price_text, "R$ 82,59")
+
+    def test_parse_amazon_never_returns_only_strikethrough_price(self) -> None:
+        html = """
+        <html><body>
+          <span id="productTitle">Produto Indisponível</span>
+          <span class="basisPrice">
+            De: <span class="a-price a-text-price" data-a-strike="true">
+              <span class="a-offscreen">R$ 119,90</span>
+            </span>
+          </span>
+        </body></html>
+        """
+        parsed = parse_product_html("amazon", html)
+        self.assertEqual(parsed.scrape_status, "price_not_found")
+        self.assertIsNone(parsed.raw_price_text)
+
     def test_parse_amazon_detects_captcha_without_bypass(self) -> None:
         html = """
         <html><head><title>Robot Check</title></head>

@@ -1,14 +1,18 @@
-"""Pure HTML parsers for Amazon and AliExpress product pages plus bot-wall detection."""
+"""DOM-aware HTML parsers for Amazon and AliExpress product pages plus bot-wall detection."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import html as html_lib
+from html.parser import HTMLParser
 import json
 import re
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
+_VOID_TAGS = frozenset(
+    {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+)
 
 _CAPTCHA_MARKERS = (
     "/errors/validatecaptcha",
@@ -31,18 +35,11 @@ _OG_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 _H1_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.IGNORECASE | re.DOTALL)
+_PRICE_VALUE_RE = re.compile(r"(?:R\$|US\$|\$)?\s*\d[\d.,]*", re.IGNORECASE)
 
-# Amazon-specific patterns
+# Amazon-specific fallback patterns
 _AMZ_PRODUCT_TITLE_RE = re.compile(
     r'id=["\']productTitle["\'][^>]*>(.*?)</span>', re.IGNORECASE | re.DOTALL
-)
-_AMZ_OFFSCREEN_PRICE_RE = re.compile(
-    r'class=["\'][^"\']*\ba-offscreen\b[^"\']*["\'][^>]*>\s*([^<]*\d[^<]*)\s*<',
-    re.IGNORECASE,
-)
-_AMZ_LEGACY_PRICE_RE = re.compile(
-    r'id=["\'](?:priceblock_ourprice|priceblock_dealprice|price_inside_buybox)["\'][^>]*>(.*?)</span>',
-    re.IGNORECASE | re.DOTALL,
 )
 _AMZ_WHOLE_FRAC_RE = re.compile(
     r'class=["\'][^"\']*\ba-price-symbol\b[^"\']*["\'][^>]*>(.*?)</span>.*?'
@@ -52,6 +49,48 @@ _AMZ_WHOLE_FRAC_RE = re.compile(
 )
 _AMZ_AVAILABILITY_RE = re.compile(
     r'id=["\']availability["\'][^>]*>(.*?)</div>', re.IGNORECASE | re.DOTALL
+)
+
+_AMZ_IGNORED_CLASSES = frozenset(
+    {
+        "a-text-price",
+        "basisprice",
+        "priceblockstrikepricestring",
+        "a-text-strike",
+        "savingspercentage",
+        "a-carousel-container",
+        "a-carousel",
+    }
+)
+_AMZ_IGNORED_IDS = frozenset(
+    {
+        "listprice",
+        "priceblock_listprice",
+        "taxinclusivemessage",
+        "installmentcalculator_feature_div",
+        "sns-base-price",
+    }
+)
+_AMZ_PRIMARY_CONTAINERS = frozenset(
+    {
+        "corepricedisplay_desktop_feature_div",
+        "coreprice_feature_div",
+        "apex_desktop",
+        "desktop_buybox",
+        "buybox",
+        "buyboxaccordion",
+        "tp_price_block_total_price_ww",
+    }
+)
+_AMZ_LEGACY_PRICE_IDS = frozenset(
+    {
+        "price_inside_buybox",
+        "newbuyboxprice",
+        "priceblock_dealprice",
+        "priceblock_ourprice",
+        "price",
+        "tp_price_block_total_price_ww",
+    }
 )
 
 # AliExpress-specific patterns
@@ -93,6 +132,190 @@ def _clean_text(raw: str | None) -> str | None:
     return normalized or None
 
 
+def _extract_valid_price_text(raw: str | None) -> str | None:
+    cleaned = _clean_text(raw)
+    if not cleaned or "%" in cleaned:
+        return None
+    match = _PRICE_VALUE_RE.search(cleaned)
+    if not match:
+        return None
+    value = match.group(0).strip()
+    return value if any(ch.isdigit() for ch in value) else None
+
+
+def format_price_parts(symbol: str | None, whole: str | None, fraction: str | None) -> str | None:
+    """Combine Amazon split price parts (`R$`, `82,`, `59`) into a normalized raw string."""
+    clean_whole = (_clean_text(whole) or "").strip().rstrip(",.")
+    if not clean_whole or not any(ch.isdigit() for ch in clean_whole):
+        return None
+    clean_symbol = (_clean_text(symbol) or "R$").strip()
+    clean_frac = re.sub(r"\D", "", _clean_text(fraction) or "") or "00"
+    sep = "," if "R$" in clean_symbol.upper() else "."
+    return f"{clean_symbol} {clean_whole}{sep}{clean_frac}".strip()
+
+
+class _AmazonPriceBlock:
+    def __init__(self, depth: int, priority: int) -> None:
+        self.depth = depth
+        self.priority = priority
+        self.offscreen: list[str] = []
+        self.symbol: list[str] = []
+        self.whole: list[str] = []
+        self.fraction: list[str] = []
+
+    def resolve(self) -> str | None:
+        # Prefer explicit whole+fraction parts (Amazon often leaves a-offscreen empty on .priceToPay)
+        combined = format_price_parts(
+            "".join(self.symbol),
+            "".join(self.whole),
+            "".join(self.fraction),
+        )
+        if combined:
+            return combined
+        return _extract_valid_price_text("".join(self.offscreen))
+
+
+class _AmazonDOMPriceExtractor(HTMLParser):
+    """DOM-aware Amazon price extractor that ignores strikethrough/list prices and carousels."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        # Stack entries: (tag, id_lower, classes_lower_set, is_ignored_branch)
+        self._stack: list[tuple[str, str, frozenset[str], bool]] = []
+        self._active_price_blocks: list[_AmazonPriceBlock] = []
+        self._active_direct_captures: list[tuple[int, int, list[str]]] = []  # (depth, priority, buffer)
+        self.candidates: list[tuple[int, int, str]] = []  # (priority, order, price_text)
+        self._order = 0
+
+    def _is_ignored(self) -> bool:
+        return bool(self._stack and self._stack[-1][3])
+
+    def _in_primary_container(self) -> bool:
+        return any(elem_id in _AMZ_PRIMARY_CONTAINERS for _, elem_id, _, _ in self._stack)
+
+    def _in_selected_book_swatch(self) -> bool:
+        in_swatches = any(elem_id in ("tmmswatches", "mediamatrix") for _, elem_id, _, _ in self._stack)
+        if not in_swatches:
+            return False
+        return any("selected" in classes for _, _, classes, _ in self._stack)
+
+    def _record_candidate(self, priority: int, raw_text: str | None) -> None:
+        value = _extract_valid_price_text(raw_text)
+        if value:
+            self._order += 1
+            self.candidates.append((priority, self._order, value))
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        elem_id = attr_map.get("id", "").strip().lower()
+        classes = frozenset(c.strip().lower() for c in attr_map.get("class", "").split() if c.strip())
+
+        parent_ignored = self._is_ignored()
+        is_strike = attr_map.get("data-a-strike", "").strip().lower() == "true"
+        is_ignored_tag = tag_l in ("del", "s", "strike", "script", "style", "noscript")
+        has_ignored_class = bool(classes & _AMZ_IGNORED_CLASSES) or any(
+            "installment" in c or "carousel" in c or "similarities" in c for c in classes
+        )
+        has_ignored_id = elem_id in _AMZ_IGNORED_IDS or "carousel" in elem_id or "similarities" in elem_id
+
+        ignored = parent_ignored or is_strike or is_ignored_tag or has_ignored_class or has_ignored_id
+
+        if tag_l in _VOID_TAGS:
+            return
+
+        self._stack.append((tag_l, elem_id, classes, ignored))
+        depth = len(self._stack)
+
+        if ignored:
+            return
+
+        # Tier 1: .priceToPay / .apexPriceToPay (official sale price on modern Amazon pages)
+        if "pricetopay" in classes or "apexpricetopay" in classes:
+            prio = 1 if self._in_primary_container() else 2
+            self._active_price_blocks.append(_AmazonPriceBlock(depth=depth, priority=prio))
+            return
+
+        # Tier 2 / 5: non-strikethrough .a-price block
+        if "a-price" in classes:
+            prio = 2 if self._in_primary_container() else 5
+            self._active_price_blocks.append(_AmazonPriceBlock(depth=depth, priority=prio))
+            return
+
+        # Direct capture: standalone a-offscreen inside a primary container (not nested inside an active .a-price)
+        if "a-offscreen" in classes and not self._active_price_blocks:
+            prio = 2 if self._in_primary_container() else 6
+            self._active_direct_captures.append((depth, prio, []))
+            return
+
+        # Tier 3: Selected book format swatch (e.g. Capa Comum R$ 82,59)
+        if self._in_selected_book_swatch() and (
+            "a-color-price" in classes or "slot-price" in classes
+        ):
+            self._active_direct_captures.append((depth, 3, []))
+            return
+
+        # Tier 4: Legacy buybox price IDs
+        if elem_id in _AMZ_LEGACY_PRICE_IDS:
+            prio = 2 if self._in_primary_container() else 4
+            self._active_direct_captures.append((depth, prio, []))
+
+    def handle_data(self, data: str) -> None:
+        if not data or self._is_ignored():
+            return
+
+        if self._active_price_blocks:
+            block = self._active_price_blocks[-1]
+            # Check ancestor classes inside the active price block
+            for _, _, classes, _ in reversed(self._stack[block.depth - 1 :]):
+                if "a-offscreen" in classes:
+                    block.offscreen.append(data)
+                    break
+                if "a-price-symbol" in classes:
+                    block.symbol.append(data)
+                    break
+                if "a-price-whole" in classes:
+                    block.whole.append(data)
+                    break
+                if "a-price-fraction" in classes:
+                    block.fraction.append(data)
+                    break
+
+        for _, _, buf in self._active_direct_captures:
+            buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l in _VOID_TAGS or not self._stack:
+            return
+
+        # Unwind stack to matching open tag (handles slightly malformed real-world HTML gracefully)
+        match_idx = None
+        for idx in range(len(self._stack) - 1, -1, -1):
+            if self._stack[idx][0] == tag_l:
+                match_idx = idx
+                break
+        if match_idx is None:
+            return
+
+        target_depth = match_idx + 1
+        while self._active_price_blocks and self._active_price_blocks[-1].depth >= target_depth:
+            block = self._active_price_blocks.pop()
+            self._record_candidate(block.priority, block.resolve())
+
+        while self._active_direct_captures and self._active_direct_captures[-1][0] >= target_depth:
+            _, prio, buf = self._active_direct_captures.pop()
+            self._record_candidate(prio, "".join(buf))
+
+        del self._stack[match_idx:]
+
+    def best_price(self) -> str | None:
+        if not self.candidates:
+            return None
+        self.candidates.sort(key=lambda item: (item[0], item[1]))
+        return self.candidates[0][2]
+
+
 def is_captcha_or_bot_wall(html: str, title: str | None = None) -> bool:
     """Detect CAPTCHA or anti-bot interstitial pages without attempting any bypass."""
     haystack = f"{title or ''}\n{html}".lower()
@@ -113,7 +336,7 @@ def _extract_fallback_title(html: str) -> str | None:
 
 
 def parse_amazon_html(html: str) -> ParsedProduct:
-    """Extract title, raw price string, and availability from an Amazon product page."""
+    """Extract title, current sale price (ignoring strikethrough list prices), and availability."""
     title_match = _AMZ_PRODUCT_TITLE_RE.search(html)
     title = _clean_text(title_match.group(1)) if title_match else _extract_fallback_title(html)
 
@@ -126,22 +349,15 @@ def parse_amazon_html(html: str) -> ParsedProduct:
             error_message="Página de verificação anti-bot/CAPTCHA detectada na Amazon.",
         )
 
-    raw_price: str | None = None
-    offscreen = _AMZ_OFFSCREEN_PRICE_RE.search(html)
-    if offscreen:
-        raw_price = _clean_text(offscreen.group(1))
-    else:
-        legacy = _AMZ_LEGACY_PRICE_RE.search(html)
-        if legacy:
-            raw_price = _clean_text(legacy.group(1))
-        else:
-            parts = _AMZ_WHOLE_FRAC_RE.search(html)
-            if parts:
-                symbol = _clean_text(parts.group(1)) or ""
-                whole = (_clean_text(parts.group(2)) or "").rstrip(",.")
-                frac = _clean_text(parts.group(3)) or "00"
-                sep = "," if "R$" in symbol else "."
-                raw_price = f"{symbol} {whole}{sep}{frac}".strip()
+    extractor = _AmazonDOMPriceExtractor()
+    extractor.feed(html)
+    extractor.close()
+    raw_price = extractor.best_price()
+
+    if not raw_price:
+        parts = _AMZ_WHOLE_FRAC_RE.search(html)
+        if parts:
+            raw_price = format_price_parts(parts.group(1), parts.group(2), parts.group(3))
 
     avail_match = _AMZ_AVAILABILITY_RE.search(html)
     availability = _clean_text(avail_match.group(1)) if avail_match else None
